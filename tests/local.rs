@@ -2,6 +2,8 @@
 //! rules and the system default. One test function: it mutates the process
 //! environment, which both libraries read.
 
+#![cfg(feature = "std")]
+
 mod common;
 
 use chrono::TimeZone as _;

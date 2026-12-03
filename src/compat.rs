@@ -2,10 +2,11 @@
 //! `use` line: `Utc`, `Local`, `FixedOffset`, `DateTime<Tz>`, `NaiveDate`,
 //! `Duration`, `SecondsFormat`, `Datelike`, `Timelike`, `TimeZone`.
 //!
-//! Output, parsing and serde forms are the same as chrono's. Not provided:
-//! naive date-times, `parse_from_str`, month arithmetic, rounding, RFC 2822.
+//! Output, parsing and serde forms are the same as chrono's, apart from the
+//! differences listed in the crate docs.
 
 use crate::date::Date;
+use crate::heap::*;
 use crate::{Offset, Span, Timestamp, Zoned};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
@@ -327,6 +328,7 @@ pub struct Utc;
 
 impl Utc {
     /// The current time.
+    #[cfg(feature = "std")]
     pub fn now() -> DateTime<Utc> {
         DateTime::from_parts(Timestamp::now(), Utc)
     }
@@ -343,9 +345,11 @@ impl fmt::Debug for Utc {
 }
 
 /// The system's local zone, from `TZ` or `/etc/localtime`.
+#[cfg(feature = "std")]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Local;
 
+#[cfg(feature = "std")]
 impl Local {
     /// The current time.
     pub fn now() -> DateTime<Local> {
@@ -433,6 +437,7 @@ impl TimeZone for FixedOffset {
         (Some(self.0), Some(self.0))
     }
 }
+#[cfg(feature = "std")]
 impl TimeZone for Local {
     fn offset_for(&self, ts: Timestamp) -> Offset {
         crate::tz::local_offset(ts)
@@ -548,6 +553,11 @@ impl<Tz: TimeZone> DateTime<Tz> {
     pub fn to_rfc3339(&self) -> String {
         self.z.to_rfc3339()
     }
+    /// RFC 2822 in this zone's offset; panics outside years 0 to 9999, as
+    /// chrono's formatter does.
+    pub fn to_rfc2822(&self) -> String {
+        self.z.to_rfc2822()
+    }
     /// RFC 3339 with an explicit fraction rule; `use_z` selects `Z` for a zero offset.
     pub fn to_rfc3339_opts(&self, secform: SecondsFormat, use_z: bool) -> String {
         self.z.to_rfc3339_opts(secform, use_z)
@@ -602,6 +612,24 @@ impl<Tz: TimeZone> DateTime<Tz> {
     pub fn checked_sub_months(self, months: Months) -> Option<DateTime<Tz>> {
         self.shift_months(-(months.as_u32() as i64))
     }
+    /// Rounds the instant to the nearest multiple of `duration` counted from
+    /// the Unix epoch, halves away from zero; `None` for a zero duration.
+    pub fn duration_round(self, duration: Duration) -> Option<DateTime<Tz>> {
+        self.z
+            .timestamp()
+            .duration_round(duration)
+            .map(|ts| DateTime::from_parts(ts, self.tz))
+    }
+
+    /// Rounds the instant toward the epoch to a multiple of `duration`; `None`
+    /// for a zero duration.
+    pub fn duration_trunc(self, duration: Duration) -> Option<DateTime<Tz>> {
+        self.z
+            .timestamp()
+            .duration_trunc(duration)
+            .map(|ts| DateTime::from_parts(ts, self.tz))
+    }
+
     fn shift_months(self, months: i64) -> Option<DateTime<Tz>> {
         let date = self.z.date().checked_add_months(months)?;
         let time = self.z.time();
@@ -654,6 +682,14 @@ impl DateTime<Utc> {
 }
 
 impl DateTime<FixedOffset> {
+    /// Parses RFC 2822 as chrono's `DateTime::parse_from_rfc2822` does, except
+    /// that a leap second (`:60`) is read as the first instant of the next second.
+    pub fn parse_from_rfc2822(s: &str) -> Result<DateTime<FixedOffset>, ParseError> {
+        crate::Zoned::parse_rfc2822(s).map(|z| DateTime {
+            z,
+            tz: FixedOffset(z.offset()),
+        })
+    }
     /// Parses RFC 3339 exactly as chrono's `DateTime::parse_from_rfc3339` does.
     pub fn parse_from_rfc3339(s: &str) -> Result<DateTime<FixedOffset>, ParseError> {
         Zoned::parse_rfc3339(s).map(|z| DateTime {
@@ -788,16 +824,19 @@ impl From<DateTime<Utc>> for Timestamp {
         dt.z.timestamp()
     }
 }
+#[cfg(feature = "std")]
 impl From<std::time::SystemTime> for DateTime<Utc> {
     fn from(t: std::time::SystemTime) -> DateTime<Utc> {
         DateTime::from_parts(Timestamp::from(t), Utc)
     }
 }
+#[cfg(feature = "std")]
 impl From<std::time::SystemTime> for DateTime<Local> {
     fn from(t: std::time::SystemTime) -> DateTime<Local> {
         DateTime::from_parts(Timestamp::from(t), Local)
     }
 }
+#[cfg(feature = "std")]
 impl<Tz: TimeZone> From<DateTime<Tz>> for std::time::SystemTime {
     fn from(dt: DateTime<Tz>) -> std::time::SystemTime {
         let nanos = dt.z.timestamp().total_nanos();
@@ -824,11 +863,13 @@ impl From<DateTime<Utc>> for DateTime<FixedOffset> {
         dt.with_timezone(&FixedOffset(Offset::UTC))
     }
 }
+#[cfg(feature = "std")]
 impl From<DateTime<Utc>> for DateTime<Local> {
     fn from(dt: DateTime<Utc>) -> DateTime<Local> {
         dt.with_timezone(&Local)
     }
 }
+#[cfg(feature = "std")]
 impl From<DateTime<Local>> for DateTime<Utc> {
     fn from(dt: DateTime<Local>) -> DateTime<Utc> {
         dt.to_utc()
@@ -851,6 +892,7 @@ impl FromStr for DateTime<Utc> {
         s.parse::<DateTime<FixedOffset>>().map(|dt| dt.to_utc())
     }
 }
+#[cfg(feature = "std")]
 impl FromStr for DateTime<Local> {
     type Err = ParseError;
     fn from_str(s: &str) -> Result<DateTime<Local>, ParseError> {
@@ -886,7 +928,7 @@ impl<'de> ::serde::Deserialize<'de> for DateTime<Utc> {
         Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Utc))
     }
 }
-#[cfg(feature = "serde")]
+#[cfg(all(feature = "serde", feature = "std"))]
 impl<'de> ::serde::Deserialize<'de> for DateTime<Local> {
     fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<DateTime<Local>, D::Error> {
         Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Local))

@@ -1,8 +1,14 @@
 //! # kaal
 //!
-//! A std-only time library: UTC instants, signed spans, civil dates, fixed
-//! offsets, RFC 3339, a strftime subset and local time read from the system
+//! A time library: UTC instants, signed spans, civil dates, fixed offsets,
+//! RFC 3339, RFC 2822, a strftime subset and local time read from the system
 //! TZif database. No `unsafe`, no bundled time-zone data.
+//!
+//! The crate builds as `no_std` with `alloc`. The `std` feature, on by default,
+//! adds the `tz` module and `compat::Local`, `Timestamp::now`, the
+//! `std::time::SystemTime` and `std::time::Duration` conversions, and the
+//! `Local` serde impl. With `default-features = false` nothing reads the clock,
+//! the environment or the filesystem.
 //!
 //! The output and parsing rules follow chrono 0.4 byte for byte, so values
 //! written by chrono read back identically and the other way round. The
@@ -19,10 +25,68 @@
 //! assert_eq!(tokyo.format("%Y-%m-%d %H:%M").unwrap(), "2023-11-15 09:13");
 //! ```
 //!
+//! ## Rounding
+//!
+//! `duration_round` and `duration_trunc` take a [`Span`] as the unit and count
+//! whole multiples from the Unix epoch: rounding picks the nearest multiple,
+//! halves away from zero, and truncation moves toward the epoch.
+//!
+//! ```
+//! use kaal::{Date, NaiveDateTime, Span, Timestamp, Time};
+//!
+//! assert_eq!(
+//!     Span::seconds(90).duration_round(Span::minutes(1)).unwrap(),
+//!     Span::minutes(2)
+//! );
+//! assert_eq!(
+//!     Span::seconds(90).duration_trunc(Span::minutes(1)).unwrap(),
+//!     Span::minutes(1)
+//! );
+//!
+//! let t = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+//! assert_eq!(
+//!     t.duration_round(Span::seconds(1)).unwrap().to_string(),
+//!     "2023-11-14T22:13:21Z"
+//! );
+//! assert_eq!(
+//!     t.duration_trunc(Span::seconds(1)).unwrap().to_string(),
+//!     "2023-11-14T22:13:20Z"
+//! );
+//!
+//! // Civil values are read as UTC.
+//! let dt = NaiveDateTime::new(
+//!     Date::from_ymd(2024, 1, 1).unwrap(),
+//!     Time::from_hms_nano(22, 13, 20, 500_000_000).unwrap(),
+//! );
+//! assert_eq!(dt.duration_round(Span::minutes(1)).unwrap().time().to_string(), "22:13:00");
+//! assert_eq!(
+//!     Date::from_ymd(2024, 1, 1).unwrap().duration_trunc(Span::days(7)).unwrap().to_string(),
+//!     "2023-12-28"
+//! );
+//! ```
+//!
+//! Calendar boundaries do not need a span: a [`Date`] rounds to the nearest day
+//! of the week or to the nearest month start.
+//!
+//! ```
+//! use kaal::{Date, Weekday};
+//!
+//! let monday = Date::from_ymd(2024, 1, 1).unwrap();
+//! assert_eq!(monday.round_to_weekday(Weekday::Thu).unwrap().to_string(), "2024-01-04");
+//! assert_eq!(monday.trunc_to_month().to_string(), "2024-01-01");
+//! ```
+//!
+//! [`NaiveDateTime`] and [`Zoned`] offer the same four boundaries and keep the
+//! time of day; a `Zoned` also keeps its fixed offset, so no gap or fold has to
+//! be resolved. With the `std` feature, the `_in_zone` variants take a
+//! `tz::TimeZoneData` and use its real rules instead: the offset follows the
+//! zone, and a rounded wall time that falls in a DST gap or a repeated hour
+//! returns `None` rather than a guess.
+//!
 //! ## Differences from chrono
 //!
-//! * RFC 3339 `:60` (a leap second) parses, as the first instant of the next
-//!   second; chrono keeps a nanosecond field above 10⁹ instead.
+//! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
+//!   the next second; chrono keeps a nanosecond field above 10⁹ instead.
 //! * `strftime`: `%C` prints the true century for every year; chrono prints
 //!   garbage outside 0..=9999.
 //! * `FromStr` (and serde `Deserialize`) accept chrono's relaxed grammar:
@@ -32,7 +96,18 @@
 //! * Month arithmetic ([`Months`], `checked_add_months` on [`Date`],
 //!   [`NaiveDateTime`], [`Timestamp`] and [`Zoned`]) clamps the day to the last
 //!   day of the target month, as chrono does.
-//! * Not provided: rounding and RFC 2822.
+//! * Rounding ([`Span`], [`Timestamp`], [`Zoned`], [`NaiveDateTime`], [`Date`]
+//!   and the compat `DateTime`) measures from the Unix epoch, halves away from
+//!   zero and truncates toward it. A [`Date`] rounds its midnight and returns
+//!   `None` when the unit leaves a time of day behind. The method names follow
+//!   chrono's `DurationRound`, but the rules are kaal's own: a negative unit is
+//!   used as its magnitude, and the result is an `Option` where chrono returns
+//!   a `Result`.
+//! * Calendar-boundary rounding (`round_to_weekday`, `trunc_to_weekday`,
+//!   `round_to_month`, `trunc_to_month` on [`Date`], [`NaiveDateTime`] and
+//!   [`Zoned`], plus the `_in_zone` forms) has no chrono equivalent, so nothing
+//!   constrains its shape. The date-time forms move only the date and keep the
+//!   clock time.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second
@@ -41,8 +116,10 @@
 //!   range, where chrono accepts it.
 //! * `validate_format` and `format` reject `%#z`, which chrono tokenizes but
 //!   then fails to write (its `to_string` panics).
+//! * `to_rfc2822` panics outside years 0 to 9999, where chrono's formatter
+//!   panics too; there is no non-panicking form.
 //! * Local time comes from `TZ` or `/etc/localtime` and is re-read when `TZ`
-//!   changes. [`tz::TimeZoneData`] reads TZif files and POSIX rules by name or
+//!   changes. `tz::TimeZoneData` reads TZif files and POSIX rules by name or
 //!   from bytes, but there is no bundled database. A `TZ` name that cannot be
 //!   found means UTC, as in glibc; chrono guesses a fixed offset instead.
 //!
@@ -58,8 +135,18 @@
 //! the date and time, next to other fields it must agree with them, and
 //! `Date::parse_from_str` still needs a date from the other fields.
 
+#![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+
+/// Heap items a `no_std` build cannot get from the prelude.
+pub(crate) mod heap {
+    pub(crate) use ::alloc::string::{String, ToString};
+    pub(crate) use ::alloc::vec;
+    pub(crate) use ::alloc::vec::Vec;
+}
 
 mod civil;
 pub mod compat;
@@ -69,12 +156,14 @@ mod format;
 mod months;
 mod naive;
 mod offset;
+mod rfc2822;
 mod rfc3339;
 #[cfg(feature = "serde")]
 pub mod serde;
 mod span;
 mod strptime;
 mod timestamp;
+#[cfg(feature = "std")]
 pub mod tz;
 mod zoned;
 

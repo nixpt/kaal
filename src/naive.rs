@@ -1,5 +1,5 @@
 use crate::error::ParseError;
-use crate::{Date, Time, Timestamp};
+use crate::{Date, Span, Time, Timestamp, Weekday};
 
 /// A calendar date and a time of day with no zone.
 ///
@@ -57,6 +57,113 @@ impl NaiveDateTime {
         Timestamp::new(secs, t.nanosecond()).unwrap_or(Timestamp::MAX)
     }
 
+    /// Rounds this date and time, read as UTC, to the nearest multiple of
+    /// `unit` counted from the Unix epoch, halves away from zero; `None` for a
+    /// zero unit or a result outside the supported range.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+    /// );
+    /// assert_eq!(dt.duration_round(Span::seconds(1)).unwrap().time().to_string(), "22:13:21");
+    /// ```
+    pub fn duration_round(self, unit: Span) -> Option<NaiveDateTime> {
+        from_timestamp(self.and_utc().duration_round(unit)?)
+    }
+
+    /// Rounds this date and time, read as UTC, toward the epoch to a multiple
+    /// of `unit`; `None` for a zero unit.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+    /// );
+    /// assert_eq!(dt.duration_trunc(Span::minutes(1)).unwrap().time().to_string(), "22:13:00");
+    /// ```
+    pub fn duration_trunc(self, unit: Span) -> Option<NaiveDateTime> {
+        from_timestamp(self.and_utc().duration_trunc(unit)?)
+    }
+
+    /// Rounds the date to the nearest date on `weekday`, keeping the time of
+    /// day; `None` when the result leaves the supported years.
+    ///
+    /// The clock time, nanoseconds included, is never changed: only the date
+    /// moves.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Time, Weekday};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 0).unwrap(),
+    /// );
+    /// assert_eq!(dt.round_to_weekday(Weekday::Thu).unwrap().date().to_string(), "2023-11-16");
+    /// ```
+    pub fn round_to_weekday(self, weekday: Weekday) -> Option<NaiveDateTime> {
+        Some(NaiveDateTime::new(
+            self.date.round_to_weekday(weekday)?,
+            self.time,
+        ))
+    }
+
+    /// Moves to the most recent date on or before `self` that falls on
+    /// `weekday`, keeping the time of day; `None` when the result leaves the
+    /// supported years.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Time, Weekday};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 0).unwrap(),
+    /// );
+    /// assert_eq!(dt.trunc_to_weekday(Weekday::Mon).unwrap().date().to_string(), "2023-11-13");
+    /// ```
+    pub fn trunc_to_weekday(self, weekday: Weekday) -> Option<NaiveDateTime> {
+        Some(NaiveDateTime::new(
+            self.date.trunc_to_weekday(weekday)?,
+            self.time,
+        ))
+    }
+
+    /// Rounds the date to the nearest first day of a month, keeping the time of
+    /// day; `None` when the next month leaves the supported years.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 20).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 0).unwrap(),
+    /// );
+    /// assert_eq!(dt.round_to_month().unwrap().date().to_string(), "2023-12-01");
+    /// ```
+    pub fn round_to_month(self) -> Option<NaiveDateTime> {
+        Some(NaiveDateTime::new(self.date.round_to_month()?, self.time))
+    }
+
+    /// Sets the date to the first day of its month, keeping the time of day.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 0).unwrap(),
+    /// );
+    /// assert_eq!(dt.trunc_to_month().date().to_string(), "2023-11-01");
+    /// assert_eq!(dt.trunc_to_month().time().to_string(), "22:13:20");
+    /// ```
+    pub fn trunc_to_month(self) -> NaiveDateTime {
+        NaiveDateTime::new(self.date.trunc_to_month(), self.time)
+    }
+
     /// Parses `s` by a strptime-style `fmt` with chrono's rules, errors included.
     ///
     /// The format needs a date (year with month and day, or year with day of
@@ -82,6 +189,14 @@ impl Date {
     }
 }
 
+/// The civil fields of `ts` read as UTC; `None` outside the supported years.
+fn from_timestamp(ts: Timestamp) -> Option<NaiveDateTime> {
+    let secs = ts.as_secs();
+    let date = Date::from_days_since_epoch(secs.div_euclid(86_400))?;
+    let time = Time::from_secs_of_day(secs.rem_euclid(86_400) as u32, ts.subsec_nanos());
+    Some(NaiveDateTime { date, time })
+}
+
 /// Checks a strftime pattern without formatting a value.
 ///
 /// Returns the error [`Timestamp::format`] would return for the pattern, so a
@@ -93,6 +208,115 @@ pub fn validate_format(pattern: &str) -> Result<(), crate::FormatError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rand64(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state
+    }
+
+    #[test]
+    fn calendar_boundary_invariants_keep_time() {
+        let mut state = 0xFEED_FACE_CAFE_BEEF;
+        for _ in 0..20_000 {
+            let days = (rand64(&mut state) as i64).rem_euclid(200_001) - 100_000;
+            let date = Date::from_days_since_epoch(days).unwrap();
+            let time = Time::from_secs_of_day(
+                (rand64(&mut state) % 86_400) as u32,
+                (rand64(&mut state) % 1_000_000_000) as u32,
+            );
+            let dt = NaiveDateTime::new(date, time);
+            let target = Weekday::from_monday0((rand64(&mut state) % 7) as i64);
+
+            let truncated = dt.trunc_to_month();
+            assert_eq!(truncated.date(), date.trunc_to_month());
+            assert_eq!(truncated.time(), time);
+            assert_eq!(truncated.trunc_to_month(), truncated);
+
+            if let Some(r) = dt.round_to_month() {
+                assert_eq!(r.date(), date.round_to_month().unwrap());
+                assert_eq!(r.time(), time);
+                assert_eq!(r.round_to_month(), Some(r));
+            }
+            assert_eq!(
+                dt.round_to_weekday(target).map(|r| r.date()),
+                date.round_to_weekday(target)
+            );
+            if let Some(r) = dt.round_to_weekday(target) {
+                assert_eq!(r.time(), time);
+            }
+            assert_eq!(
+                dt.trunc_to_weekday(target).map(|r| r.date()),
+                date.trunc_to_weekday(target)
+            );
+            if let Some(r) = dt.trunc_to_weekday(target) {
+                assert_eq!(r.time(), time);
+            }
+        }
+    }
+
+    #[test]
+    fn rounding_civil_fields() {
+        let dt = NaiveDateTime::new(
+            Date::from_ymd(2023, 11, 14).unwrap(),
+            Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+        );
+        assert_eq!(
+            dt.duration_round(Span::seconds(1)).unwrap().time(),
+            Time::from_hms_nano(22, 13, 21, 0).unwrap()
+        );
+        assert_eq!(
+            dt.duration_trunc(Span::minutes(1)).unwrap().time(),
+            Time::from_hms_nano(22, 13, 0, 0).unwrap()
+        );
+        // Before the epoch the same rule as instants applies.
+        let before = NaiveDateTime::new(
+            Date::from_ymd(1969, 12, 31).unwrap(),
+            Time::from_hms_nano(23, 59, 59, 500_000_000).unwrap(),
+        );
+        assert_eq!(
+            before.duration_round(Span::seconds(1)).unwrap().time(),
+            Time::from_hms_nano(23, 59, 59, 0).unwrap()
+        );
+        assert_eq!(
+            before.duration_trunc(Span::seconds(1)).unwrap(),
+            NaiveDateTime::new(
+                Date::from_ymd(1970, 1, 1).unwrap(),
+                Time::from_hms_nano(0, 0, 0, 0).unwrap()
+            )
+        );
+        assert_eq!(dt.duration_round(Span::ZERO), None);
+    }
+
+    #[test]
+    fn calendar_rounding_keeps_the_time_of_day() {
+        let time = Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap();
+        let dt = NaiveDateTime::new(Date::from_ymd(2023, 11, 14).unwrap(), time);
+        assert_eq!(
+            dt.round_to_weekday(Weekday::Thu).unwrap(),
+            NaiveDateTime::new(Date::from_ymd(2023, 11, 16).unwrap(), time)
+        );
+        assert_eq!(
+            dt.trunc_to_weekday(Weekday::Mon).unwrap().date(),
+            Date::from_ymd(2023, 11, 13).unwrap()
+        );
+        assert_eq!(
+            dt.trunc_to_month().date(),
+            Date::from_ymd(2023, 11, 1).unwrap()
+        );
+        assert_eq!(dt.trunc_to_month().time(), time);
+        assert_eq!(
+            dt.round_to_month().unwrap().date(),
+            Date::from_ymd(2023, 11, 1).unwrap()
+        );
+        let late = NaiveDateTime::new(Date::from_ymd(2023, 11, 20).unwrap(), time);
+        assert_eq!(
+            late.round_to_month().unwrap().date(),
+            Date::from_ymd(2023, 12, 1).unwrap()
+        );
+        assert_eq!(late.round_to_month().unwrap().time(), time);
+    }
 
     #[test]
     fn months_keep_the_time_of_day() {

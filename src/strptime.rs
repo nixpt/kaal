@@ -12,6 +12,7 @@
 
 use crate::date::Weekday;
 use crate::error::ParseError;
+use crate::heap::*;
 use crate::rfc3339::{number, scan_nanosecond, scan_offset};
 use crate::{Date, Time};
 

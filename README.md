@@ -1,13 +1,19 @@
 # kaal
 
-काल: a std-only time library for Rust, built as a drop-in for the parts of
-chrono that most programs use.
+काल: a time library for Rust, built as a drop-in for the parts of chrono that
+most programs use, with a `no_std` mode for the rest.
 
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
+- RFC 2822 formatting and parsing (`to_rfc2822`, `parse_rfc2822`), obsolete
+zones and comments included
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
 - month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
 the day to the end of the target month as chrono does
+- rounding of spans, instants and civil values to a unit (`duration_round`,
+`duration_trunc`), measured from the Unix epoch, plus calendar-boundary
+rounding to a weekday or month start (the time of day is preserved), with
+zone-aware `_in_zone` variants that use TZ rules and refuse DST gaps and folds
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`
@@ -15,7 +21,13 @@ the day to the end of the target month as chrono does
   `SecondsFormat`, `NaiveDate`, `Months`, `Local`) so a migration mostly changes a
   `use` line
 
-No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
+Builds as `no_std` with `alloc`: the default `std` feature adds local time from
+`TZ`/`/etc/localtime`, `now`, the `SystemTime`/`Duration` conversions and
+`compat::Local`, and turning it off removes every clock, environment and file
+access. No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
+
+Coming from chrono? [MIGRATING.md](MIGRATING.md) maps the types, calls and
+feature flags across.
 
 ## Tests
 
@@ -23,6 +35,7 @@ The suite compares kaal with chrono (a dev-dependency only) over random and
 edge-case inputs and requires byte-identical output and identical errors:
 
     cargo test --all-features
+    KAAL_SLOW_TESTS=1 cargo test --all-features   # TZ database comparison, ~25 s
     KAAL_DIFF_CASES=1000000 cargo test --release --all-features --test differential
 
 See the crate docs for the documented differences.

@@ -1,5 +1,7 @@
+use crate::Span;
 use crate::civil;
 use crate::error::ParseError;
+use crate::heap::*;
 use core::fmt;
 use core::str::FromStr;
 
@@ -221,6 +223,122 @@ impl Date {
         self.days_since_epoch() - other.days_since_epoch()
     }
 
+    /// Rounds the date's midnight, read as UTC, to the nearest multiple of
+    /// `unit` counted from the Unix epoch; `None` for a zero unit, a result
+    /// outside the supported years, or a unit that does not leave the instant
+    /// at midnight (for example five hours).
+    ///
+    /// ```
+    /// use kaal::{Date, Span};
+    ///
+    /// let d = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(d.duration_round(Span::days(7)).unwrap().to_string(), "2024-01-04");
+    /// assert_eq!(d.duration_round(Span::hours(5)), None);
+    /// ```
+    pub fn duration_round(self, unit: Span) -> Option<Date> {
+        self.midnight_rounded(unit, true)
+    }
+
+    /// Rounds the date's midnight, read as UTC, toward the epoch to a multiple
+    /// of `unit`; `None` for a zero unit or a unit that does not leave the
+    /// instant at midnight.
+    ///
+    /// ```
+    /// use kaal::{Date, Span};
+    ///
+    /// let d = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(d.duration_trunc(Span::days(7)).unwrap().to_string(), "2023-12-28");
+    /// ```
+    pub fn duration_trunc(self, unit: Span) -> Option<Date> {
+        self.midnight_rounded(unit, false)
+    }
+
+    /// Rounds to the nearest date that falls on `weekday`; `None` when the
+    /// result leaves the supported years.
+    ///
+    /// Weeks are seven days, so the nearest day of the week is always unique.
+    ///
+    /// ```
+    /// use kaal::{Date, Weekday};
+    ///
+    /// let monday = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(monday.round_to_weekday(Weekday::Thu).unwrap().to_string(), "2024-01-04");
+    /// assert_eq!(monday.round_to_weekday(Weekday::Sun).unwrap().to_string(), "2023-12-31");
+    /// ```
+    pub fn round_to_weekday(self, weekday: Weekday) -> Option<Date> {
+        let forward = (weekday.num_days_from_monday() as i64
+            - self.weekday().num_days_from_monday() as i64)
+            .rem_euclid(7);
+        let shift = if forward <= 3 { forward } else { forward - 7 };
+        self.checked_add_days(shift)
+    }
+
+    /// Moves to the most recent date on or before `self` that falls on
+    /// `weekday`; `None` when the result leaves the supported years.
+    ///
+    /// ```
+    /// use kaal::{Date, Weekday};
+    ///
+    /// let monday = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(monday.trunc_to_weekday(Weekday::Fri).unwrap().to_string(), "2023-12-29");
+    /// assert_eq!(monday.trunc_to_weekday(Weekday::Mon), Some(monday));
+    /// ```
+    pub fn trunc_to_weekday(self, weekday: Weekday) -> Option<Date> {
+        let back = (self.weekday().num_days_from_monday() as i64
+            - weekday.num_days_from_monday() as i64)
+            .rem_euclid(7);
+        self.checked_add_days(-back)
+    }
+
+    /// The first day of this date's month.
+    ///
+    /// ```
+    /// use kaal::Date;
+    ///
+    /// let d = Date::from_ymd(2024, 2, 29).unwrap();
+    /// assert_eq!(d.trunc_to_month().to_string(), "2024-02-01");
+    /// ```
+    pub fn trunc_to_month(self) -> Date {
+        Date::from_civil_unchecked(self.year as i64, self.month as i64, 1)
+    }
+
+    /// Rounds to the nearest first day of a month; `None` when the next month
+    /// leaves the supported years.
+    ///
+    /// The midpoint between two month starts goes to the later month, so
+    /// `2023-02-15` rounds to March 1st.
+    ///
+    /// ```
+    /// use kaal::{Date, Weekday};
+    ///
+    /// let early = Date::from_ymd(2024, 1, 15).unwrap();
+    /// assert_eq!(early.round_to_month().unwrap().to_string(), "2024-01-01");
+    /// let late = Date::from_ymd(2024, 1, 17).unwrap();
+    /// assert_eq!(late.round_to_month().unwrap().to_string(), "2024-02-01");
+    /// ```
+    pub fn round_to_month(self) -> Option<Date> {
+        let len = civil::days_in_month(self.year as i64, self.month as i64);
+        let day = self.day as i64;
+        if day - 1 < len - day + 1 {
+            Some(self.trunc_to_month())
+        } else {
+            self.trunc_to_month().checked_add_months(1)
+        }
+    }
+
+    fn midnight_rounded(self, unit: Span, round: bool) -> Option<Date> {
+        let midnight = crate::NaiveDateTime::new(self, Time::from_secs_of_day(0, 0));
+        let shifted = if round {
+            midnight.duration_round(unit)?
+        } else {
+            midnight.duration_trunc(unit)?
+        };
+        if shifted.time() != Time::from_secs_of_day(0, 0) {
+            return None;
+        }
+        Some(shifted.date())
+    }
+
     /// Formats with strftime patterns. Time-of-day and zone specifiers are rejected.
     pub fn format(self, pattern: &str) -> Result<String, crate::FormatError> {
         let mut out = String::new();
@@ -374,6 +492,94 @@ impl fmt::Display for Time {
 mod tests {
     use super::*;
 
+    fn rand64(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state
+    }
+
+    #[test]
+    fn calendar_boundary_invariants() {
+        let mut state = 0x0BAD_F00D_DEAD_BEEF;
+        let min = Date::from_ymd(MIN_YEAR as i32, 1, 1)
+            .unwrap()
+            .days_since_epoch();
+        let max = Date::from_ymd(MAX_YEAR as i32, 12, 31)
+            .unwrap()
+            .days_since_epoch();
+        let months = |d: Date| d.year() as i64 * 12 + d.month() as i64 - 1;
+
+        for _ in 0..50_000 {
+            let days = (rand64(&mut state) as i64).rem_euclid(max - min + 1) + min;
+            let d = Date::from_days_since_epoch(days).unwrap();
+            let target = Weekday::from_monday0((rand64(&mut state) % 7) as i64);
+
+            // Weekday: truncation goes back at most six days; rounding takes the
+            // nearer direction, which is unique because a week has seven days.
+            let current = d.weekday().num_days_from_monday() as i64;
+            let want = target.num_days_from_monday() as i64;
+            let forward = (want - current).rem_euclid(7);
+            let back = if forward == 0 { 0 } else { 7 - forward };
+            let nearest = if forward <= back {
+                d.checked_add_days(forward)
+            } else {
+                d.checked_add_days(-back)
+            };
+            assert_eq!(
+                d.round_to_weekday(target),
+                nearest,
+                "round_to_weekday({d}, {target})"
+            );
+            assert_eq!(
+                d.trunc_to_weekday(target),
+                d.checked_add_days(-back),
+                "trunc_to_weekday({d}, {target})"
+            );
+            if let Some(t) = d.trunc_to_weekday(target) {
+                assert_eq!(t.weekday(), target);
+                assert!(t <= d);
+                assert!(d.days_since(t) < 7);
+                assert_eq!(t.trunc_to_weekday(target), Some(t));
+                assert_eq!(t.round_to_weekday(target), Some(t));
+            }
+            if let Some(r) = nearest {
+                assert_eq!(r.weekday(), target);
+                assert!(r.days_since(d).abs() <= 3);
+                assert_eq!(r.round_to_weekday(target), Some(r));
+                assert_eq!(r.trunc_to_weekday(target), Some(r));
+            }
+
+            // Month: the nearer month start wins, and a midpoint goes later. When
+            // that later month is out of range there is no nearest representable
+            // start, so the result is `None` rather than the farther month.
+            let first = d.trunc_to_month();
+            assert_eq!(first.day(), 1);
+            assert_eq!((first.year(), first.month()), (d.year(), d.month()));
+            assert!(first <= d);
+            assert_eq!(first.trunc_to_month(), first);
+            assert_eq!(first.round_to_month(), Some(first));
+
+            let day = d.day() as i64;
+            let len = crate::civil::days_in_month(d.year() as i64, d.month() as i64);
+            let to_first = day - 1;
+            let to_next = len - day + 1;
+            let expected = if to_next <= to_first {
+                first.checked_add_months(1)
+            } else {
+                Some(first)
+            };
+            assert_eq!(d.round_to_month(), expected, "round_to_month({d})");
+            if let Some(rounded) = expected {
+                assert_eq!(rounded.day(), 1);
+                assert!(rounded.days_since(d).abs() <= 15);
+                assert!((months(rounded) - months(d)).abs() <= 1);
+                assert_eq!(rounded.round_to_month(), Some(rounded));
+                assert_eq!(rounded.trunc_to_month(), rounded);
+            }
+        }
+    }
+
     #[test]
     fn construct_and_weekday() {
         let d = Date::from_ymd(2024, 2, 29).unwrap();
@@ -446,6 +652,82 @@ mod tests {
                 .checked_sub_months(1),
             None
         );
+    }
+
+    #[test]
+    fn calendar_rounding() {
+        let monday = Date::from_ymd(2024, 1, 1).unwrap();
+        assert_eq!(monday.weekday(), Weekday::Mon);
+        assert_eq!(monday.round_to_weekday(Weekday::Mon), Some(monday));
+        assert_eq!(monday.trunc_to_weekday(Weekday::Mon), Some(monday));
+        assert_eq!(
+            monday.round_to_weekday(Weekday::Thu),
+            Date::from_ymd(2024, 1, 4)
+        );
+        assert_eq!(
+            monday.round_to_weekday(Weekday::Fri),
+            Date::from_ymd(2023, 12, 29)
+        );
+        assert_eq!(
+            monday.round_to_weekday(Weekday::Sun),
+            Date::from_ymd(2023, 12, 31)
+        );
+        assert_eq!(
+            monday.trunc_to_weekday(Weekday::Fri),
+            Date::from_ymd(2023, 12, 29)
+        );
+        assert_eq!(
+            monday.trunc_to_weekday(Weekday::Sun),
+            Date::from_ymd(2023, 12, 31)
+        );
+
+        let jan = Date::from_ymd(2024, 1, 31).unwrap();
+        assert_eq!(jan.trunc_to_month(), Date::from_ymd(2024, 1, 1).unwrap());
+        assert_eq!(jan.round_to_month(), Date::from_ymd(2024, 2, 1));
+        assert_eq!(
+            Date::from_ymd(2024, 1, 15).unwrap().round_to_month(),
+            Date::from_ymd(2024, 1, 1)
+        );
+        assert_eq!(
+            Date::from_ymd(2024, 1, 17).unwrap().round_to_month(),
+            Date::from_ymd(2024, 2, 1)
+        );
+        assert_eq!(
+            Date::from_ymd(2024, 2, 15).unwrap().round_to_month(),
+            Date::from_ymd(2024, 2, 1)
+        );
+        // A 28-day February has a tie on the 15th, and April a tie on the 16th;
+        // both go to the later month.
+        assert_eq!(
+            Date::from_ymd(2023, 2, 15).unwrap().round_to_month(),
+            Date::from_ymd(2023, 3, 1)
+        );
+        assert_eq!(
+            Date::from_ymd(2024, 4, 16).unwrap().round_to_month(),
+            Date::from_ymd(2024, 5, 1)
+        );
+
+        let last = Date::from_ymd(MAX_YEAR as i32, 12, 31).unwrap();
+        assert_eq!(
+            last.trunc_to_month(),
+            Date::from_ymd(MAX_YEAR as i32, 12, 1).unwrap()
+        );
+        assert_eq!(last.round_to_month(), None);
+        let ahead = Weekday::from_monday0(last.weekday().num_days_from_monday() as i64 + 3);
+        assert_eq!(last.round_to_weekday(ahead), None);
+    }
+
+    #[test]
+    fn rounding_dates() {
+        let d = Date::from_ymd(2024, 1, 1).unwrap();
+        assert_eq!(
+            d.duration_trunc(Span::days(7)),
+            Date::from_ymd(2023, 12, 28)
+        );
+        assert_eq!(d.duration_round(Span::days(7)), Date::from_ymd(2024, 1, 4));
+        assert_eq!(d.duration_round(Span::hours(12)), Some(d));
+        assert_eq!(d.duration_round(Span::hours(5)), None);
+        assert_eq!(d.duration_trunc(Span::ZERO), None);
     }
 
     #[test]

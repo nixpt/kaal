@@ -3,7 +3,7 @@ name = "kaal"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Std-only time library: UTC instants, spans, civil dates, fixed offsets, RFC 3339, strftime, local time from TZif."
+description = "Time library: UTC instants, spans, civil dates, fixed offsets, RFC 3339, RFC 2822, strftime, local time from TZif. no_std with alloc."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nixpt/kaal"
 readme = "README.md"
@@ -12,12 +12,15 @@ categories = ["date-and-time"]
 exclude = ["/.github"]
 
 [features]
-default = []
+default = ["std"]
+# Filesystem-backed local time, `now`, `SystemTime`/`Duration` conversions.
+# Without it the crate is `no_std` and needs only `alloc`.
+std = []
 # Serialize/Deserialize, wire-compatible with chrono's `serde` feature.
 serde = ["dep:serde"]
 
 [dependencies]
-serde = { version = "1", optional = true, default-features = false, features = ["std"] }
+serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 chrono = { version = "0.4.38", default-features = false, features = ["std", "clock", "serde"] }
