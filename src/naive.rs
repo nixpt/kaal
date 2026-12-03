@@ -4,7 +4,9 @@ use crate::{Date, Time, Timestamp};
 /// A calendar date and a time of day with no zone.
 ///
 /// There is no leap second: parsing `23:59:60` yields the first instant of the
-/// following second (chrono keeps a nanosecond field above 10⁹ instead).
+/// following second (chrono keeps a nanosecond field above 10⁹ instead). On
+/// the last second of the last supported day that carry is out of range and
+/// parsing fails, where chrono accepts it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct NaiveDateTime {
     date: Date,

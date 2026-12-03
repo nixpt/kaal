@@ -164,6 +164,43 @@ impl NaiveDate {
     }
 }
 
+impl Add<Duration> for NaiveDate {
+    type Output = NaiveDate;
+    /// Adds whole days (the sub-day part is dropped). Panics when the result is out of range.
+    fn add(self, rhs: Duration) -> NaiveDate {
+        self.checked_add_signed(rhs)
+            .expect("`NaiveDate + TimeDelta` overflowed")
+    }
+}
+
+impl Sub<Duration> for NaiveDate {
+    type Output = NaiveDate;
+    /// Subtracts whole days (the sub-day part is dropped). Panics when the result is out of range.
+    fn sub(self, rhs: Duration) -> NaiveDate {
+        self.checked_sub_signed(rhs)
+            .expect("`NaiveDate - TimeDelta` overflowed")
+    }
+}
+
+impl AddAssign<Duration> for NaiveDate {
+    fn add_assign(&mut self, rhs: Duration) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign<Duration> for NaiveDate {
+    fn sub_assign(&mut self, rhs: Duration) {
+        *self = *self - rhs;
+    }
+}
+
+impl Sub<NaiveDate> for NaiveDate {
+    type Output = Duration;
+    fn sub(self, rhs: NaiveDate) -> Duration {
+        self.signed_duration_since(rhs)
+    }
+}
+
 impl From<Date> for NaiveDate {
     fn from(d: Date) -> NaiveDate {
         NaiveDate(d)
