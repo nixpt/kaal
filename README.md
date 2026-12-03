@@ -26,6 +26,9 @@ Builds as `no_std` with `alloc`: the default `std` feature adds local time from
 `compat::Local`, and turning it off removes every clock, environment and file
 access. No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
 
+Coming from chrono? [MIGRATING.md](MIGRATING.md) maps the types, calls and
+feature flags across.
+
 ## Tests
 
 The suite compares kaal with chrono (a dev-dependency only) over random and
