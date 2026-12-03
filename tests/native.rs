@@ -172,3 +172,19 @@ fn local_is_utc_without_a_zone() {
     let t = Timestamp::from_secs(0).unwrap();
     let _ = kaal::tz::local_offset(t); // must not panic whatever the host has
 }
+
+#[test]
+fn system_time_saturates_on_the_right_side() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    let far = Duration::from_secs(u64::MAX / 4);
+    if let Some(t) = UNIX_EPOCH.checked_add(far) {
+        assert_eq!(Timestamp::from(t), Timestamp::MAX);
+    }
+    if let Some(t) = UNIX_EPOCH.checked_sub(far) {
+        assert_eq!(Timestamp::from(t), Timestamp::MIN);
+    }
+    assert_eq!(Timestamp::from(UNIX_EPOCH), Timestamp::UNIX_EPOCH);
+    let t = UNIX_EPOCH - Duration::new(1, 500_000_000);
+    assert_eq!(Timestamp::from(t), Timestamp::new(-2, 500_000_000).unwrap());
+    let _ = SystemTime::now();
+}

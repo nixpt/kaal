@@ -178,12 +178,14 @@ impl SubAssign<Span> for Timestamp {
 }
 
 impl From<std::time::SystemTime> for Timestamp {
+    /// Converts, saturating at [`Timestamp::MAX`] or [`Timestamp::MIN`] when the
+    /// system time lies beyond the supported range on that side.
     fn from(t: std::time::SystemTime) -> Timestamp {
         match t.duration_since(std::time::UNIX_EPOCH) {
-            Ok(d) => Timestamp::from_total_nanos(d.as_nanos() as i128),
-            Err(e) => Timestamp::from_total_nanos(-(e.duration().as_nanos() as i128)),
+            Ok(d) => Timestamp::from_total_nanos(d.as_nanos() as i128).unwrap_or(Timestamp::MAX),
+            Err(e) => Timestamp::from_total_nanos(-(e.duration().as_nanos() as i128))
+                .unwrap_or(Timestamp::MIN),
         }
-        .unwrap_or(Timestamp::MAX)
     }
 }
 
