@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{cases, report, Rng};
+use common::{Rng, cases, report};
 use kaal::compat as k;
 use serde::{Deserialize, Serialize};
 

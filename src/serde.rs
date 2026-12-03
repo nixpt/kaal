@@ -9,7 +9,7 @@
 //!   instant as an integer, like `chrono::serde::ts_seconds`.
 
 use crate::{Date, Span, Timestamp, Zoned};
-use ::serde::{de, ser, Deserialize, Deserializer, Serialize, Serializer};
+use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use core::fmt;
 use core::marker::PhantomData;
 

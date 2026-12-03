@@ -73,7 +73,7 @@ mod zoned;
 
 pub use date::{Date, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError};
-pub use naive::{validate_format, NaiveDateTime};
+pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;
 pub use rfc3339::SecondsFormat;
 pub use span::Span;

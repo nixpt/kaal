@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::{Datelike, Timelike};
-use common::{cases, report, Rng};
+use common::{Rng, cases, report};
 use kaal::compat as k;
 use kaal::compat::Datelike as _;
 

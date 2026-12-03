@@ -4,7 +4,7 @@
 mod common;
 
 use chrono::{Datelike as _, Timelike as _};
-use common::{cases, report, Rng};
+use common::{Rng, cases, report};
 use kaal::compat as k;
 use kaal::compat::Datelike as _;
 use std::fmt::Write as _;
