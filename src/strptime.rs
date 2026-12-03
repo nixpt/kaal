@@ -703,19 +703,18 @@ pub(crate) fn parse_date(s: &str, fmt: &str) -> Result<Date, ParseError> {
 /// Parses the time fields of `s` by `fmt`; date fields are parsed but neither
 /// validated nor used, as for chrono's `NaiveTime`.
 ///
-/// A leap second (`:60`) carries into the following second, as it does for a
-/// date and time. A time of day has no date to carry into, so a carry past
-/// midnight (`23:59:60`) is out of range rather than wrapped to `00:00:00`.
+/// A leap second (`:60`) is out of range: a [`Time`] holds no leap seconds,
+/// and with no date there is no instant for it to name.
 pub(crate) fn parse_time(s: &str, fmt: &str) -> Result<Time, ParseError> {
     let p = parse_items(s, fmt)?;
     let (hour, minute, second, nano) = p.time()?;
-    let carry = nano / 1_000_000_000;
-    let nano = nano % 1_000_000_000;
-    let sod = hour * 3600 + minute * 60 + second + carry;
-    if sod >= 86_400 {
+    if nano >= 1_000_000_000 {
         return Err(ParseError::OUT_OF_RANGE);
     }
-    Ok(Time::from_secs_of_day(sod, nano))
+    Ok(Time::from_secs_of_day(
+        hour * 3600 + minute * 60 + second,
+        nano,
+    ))
 }
 
 /// Parses a date and a time of day by `fmt`. A leap second (`:60`) carries into

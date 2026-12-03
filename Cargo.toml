@@ -9,7 +9,7 @@ repository = "https://github.com/nixpt/kaal"
 readme = "README.md"
 keywords = ["time", "date", "datetime", "rfc3339", "chrono"]
 categories = ["date-and-time"]
-exclude = ["/.github"]
+exclude = ["/.github", "/tests/data"]
 
 [features]
 default = ["std"]

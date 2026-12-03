@@ -50,6 +50,8 @@ fn time_serde_rejects_invalid_strings() {
         "\"12:00:00Z\"",
         "\"12:00:00 \"",
         "\"2020-01-01T12:00:00\"",
+        "\"00:00:60\"",
+        "\"12:00:60\"",
         "\"23:59:60\"",
         "\"23:59:60.5\"",
         "12",
@@ -61,13 +63,4 @@ fn time_serde_rejects_invalid_strings() {
             "{bad} should not parse"
         );
     }
-}
-
-#[test]
-fn time_serde_leap_second_follows_from_str() {
-    // :60 carries into the next second when that stays in the day.
-    assert_eq!(
-        serde_json::from_str::<Time>("\"12:00:60\"").unwrap(),
-        Time::from_hms(12, 1, 0).unwrap()
-    );
 }

@@ -2,8 +2,13 @@
 //! (Python's `datetime.date.isocalendar` and `date.fromisocalendar`).
 //!
 //! `tests/data/iso.csv` has one row per date: `year,month,day,iso_year,
-//! iso_week,iso_weekday`. `tests/data/weeks.csv` has one row per year:
+//! iso_week,iso_weekday`. It holds 1-7 January and 25-31 December of years
+//! 1-400 (one whole Gregorian cycle) and of one year in four after that
+//! (staggered so every year mod 4 appears), plus 20,000 random dates from
+//! years 1-9999. `tests/data/weeks.csv` has one row per year:
 //! `year,weeks_in_iso_year`. Every row is checked in both directions.
+//!
+//! The tables are kept out of the published crate (`Cargo.toml` `exclude`).
 
 use kaal::{Date, IsoWeek, Weekday};
 
@@ -60,7 +65,7 @@ fn every_table_date_has_the_same_iso_week_both_ways() {
         );
         rows += 1;
     }
-    assert!(rows > 100_000, "table too short: {rows}");
+    assert!(rows > 40_000, "table too short: {rows}");
 }
 
 #[test]

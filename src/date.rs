@@ -710,9 +710,9 @@ impl Time {
     /// Parses a time of day by a strptime-style `fmt` with chrono's rules.
     ///
     /// The format needs an hour and a minute; seconds and fractions are
-    /// optional. A leap second (`:60`) carries into the next second, so
-    /// `12:00:60` is `12:01:00`. A time of day has no date to carry into, so
-    /// `23:59:60` is an out-of-range error rather than `00:00:00`.
+    /// optional. A leap second (`:60`) is an out-of-range error: a [`Time`]
+    /// holds no leap seconds, and unlike a date and time it has no next
+    /// minute that is the same instant.
     ///
     /// ```
     /// use kaal::Time;
@@ -720,6 +720,7 @@ impl Time {
     /// let t = Time::parse_from_str("1:04 PM", "%I:%M %p").unwrap();
     /// assert_eq!(t, Time::from_hms(13, 4, 0).unwrap());
     /// assert!(Time::parse_from_str("23:59:60", "%H:%M:%S").is_err());
+    /// assert!(Time::parse_from_str("12:00:60", "%H:%M:%S").is_err());
     /// ```
     pub fn parse_from_str(s: &str, fmt: &str) -> Result<Time, ParseError> {
         crate::strptime::parse_time(s, fmt)
@@ -737,7 +738,7 @@ impl FromStr for Time {
     type Err = ParseError;
 
     /// Parses `HH:MM:SS` with an optional fraction, the form [`Time`] prints.
-    /// A leap second follows [`Time::parse_from_str`].
+    /// A leap second (`:60`) is rejected, as by [`Time::parse_from_str`].
     fn from_str(s: &str) -> Result<Time, ParseError> {
         Time::parse_from_str(s, "%H:%M:%S%.f")
     }
@@ -815,36 +816,35 @@ mod tests {
     }
 
     #[test]
-    fn time_leap_second_carries_or_is_rejected() {
-        // :60 carries into the next second, as for a date and time.
-        assert_eq!(
-            "12:00:60".parse::<Time>().unwrap(),
-            Time::from_hms(12, 1, 0).unwrap()
-        );
-        assert_eq!(
-            "12:59:60".parse::<Time>().unwrap(),
-            Time::from_hms(13, 0, 0).unwrap()
-        );
-        assert_eq!(
-            "12:00:60.25".parse::<Time>().unwrap(),
-            Time::from_hms_nano(12, 1, 0, 250_000_000).unwrap()
-        );
-        assert_eq!(
-            "23:58:60".parse::<Time>().unwrap(),
-            Time::from_hms(23, 59, 0).unwrap()
-        );
-        // A carry past midnight has no date to land in: an error, not 00:00:00.
-        for bad in ["23:59:60", "23:59:60.5", "23:59:60.999999999"] {
+    fn time_rejects_leap_seconds() {
+        for bad in [
+            "00:00:60",
+            "12:00:60",
+            "12:59:60",
+            "12:00:60.25",
+            "23:58:60",
+            "23:59:60",
+            "23:59:60.5",
+            "23:59:60.999999999",
+        ] {
             assert_eq!(bad.parse::<Time>(), Err(ParseError::OUT_OF_RANGE), "{bad}");
+            assert_eq!(
+                Time::parse_from_str(bad, "%H:%M:%S%.f"),
+                Err(ParseError::OUT_OF_RANGE),
+                "{bad}"
+            );
         }
+        for bad in ["11:59:60 PM", "11:58:60 PM", "12:00:60 AM"] {
+            assert_eq!(
+                Time::parse_from_str(bad, "%I:%M:%S %p"),
+                Err(ParseError::OUT_OF_RANGE),
+                "{bad}"
+            );
+        }
+        // The last real second still parses.
         assert_eq!(
-            Time::parse_from_str("23:59:60", "%H:%M:%S"),
-            Err(ParseError::OUT_OF_RANGE)
-        );
-        assert!(Time::parse_from_str("11:59:60 PM", "%I:%M:%S %p").is_err());
-        assert_eq!(
-            Time::parse_from_str("11:58:60 PM", "%I:%M:%S %p").unwrap(),
-            Time::from_hms(23, 59, 0).unwrap()
+            "23:59:59.999999999".parse::<Time>().unwrap(),
+            Time::from_hms_nano(23, 59, 59, 999_999_999).unwrap()
         );
     }
 

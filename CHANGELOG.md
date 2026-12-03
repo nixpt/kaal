@@ -58,9 +58,8 @@ file.
   `Time::from_num_seconds_from_midnight`, `num_seconds_from_midnight`, serde
   as `HH:MM:SS[.fraction]` (the same JSON as chrono's `NaiveTime`), and span
   arithmetic that wraps at midnight (`+`, `-`, `overflowing_add`,
-  `wrapping_add`, `signed_duration_since`). A leap second (`:60`) carries into
-  the next second, so `12:00:60` is `12:01:00`; `23:59:60` has no date to carry
-  into and is an out-of-range error.
+  `wrapping_add`, `signed_duration_since`). A leap second (`:60`) is an
+  out-of-range error, since a `Time` holds no leap seconds.
 
 ### Changed
 
