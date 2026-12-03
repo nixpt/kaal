@@ -25,3 +25,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.74.0
       # The suite, not just the library: test code is where 1.74 broke.
       - run: cargo test --all-features
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Ignores RUSTSEC-2026-0543 in deny.toml; keep the pin off the floating
+      # tag, whose v2.1.0 release broke the action's default invocation.
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.4
+        with:
+          command: check advisories
