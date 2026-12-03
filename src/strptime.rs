@@ -4,11 +4,11 @@
 //! input is consumed item by item, and the collected fields are resolved into
 //! a date and a time with the same consistency checks and error kinds.
 //!
-//! Supported: `%Y %y %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f %.9f %3f %6f
-//! %9f %b %h %B %a %A %j %p %P %s %z %:z %::z %:::z %Z %n %t %%` and the composites
-//! `%D %F %R %T %X %c %x %r %v`, with chrono's padding flags (accepted and
-//! ignored when parsing). The other specifiers chrono knows (`%C %G %g %U %V
-//! %W %q %u %w %+ %#z`) fail with [`ParseError::is_unsupported_specifier`].
+//! Supported: `%Y %y %G %g %V %u %w %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f
+//! %.9f %3f %6f %9f %b %h %B %a %A %j %p %P %s %z %:z %::z %:::z %Z %n %t %%`
+//! and the composites `%D %F %R %T %X %c %x %r %v`, with chrono's padding flags
+//! (accepted and ignored when parsing). The other specifiers chrono knows (`%C
+//! %U %W %q %+ %#z`) fail with [`ParseError::is_unsupported_specifier`].
 
 use crate::date::Weekday;
 use crate::error::ParseError;
@@ -20,6 +20,11 @@ use crate::{Date, Time};
 enum Num {
     Year,
     YearMod100,
+    IsoYear,
+    IsoYearMod100,
+    IsoWeek,
+    WeekdayFromMonday,
+    WeekdayFromSunday,
     Month,
     Day,
     Ordinal,
@@ -75,6 +80,11 @@ fn spec_items(spec: char) -> Option<(Vec<Item<'static>>, bool)> {
         'S' => one(N(Second)),
         'T' | 'X' => multi(vec![N(Hour), L(":"), N(Minute), L(":"), N(Second)]),
         'Y' => one(N(Year)),
+        'G' => one(N(IsoYear)),
+        'g' => one(N(IsoYearMod100)),
+        'V' => one(N(IsoWeek)),
+        'u' => one(N(WeekdayFromMonday)),
+        'w' => one(N(WeekdayFromSunday)),
         'Z' => one(Fx(F::ZoneName)),
         'a' => one(Fx(F::ShortWeekday)),
         'b' | 'h' => one(Fx(F::ShortMonth)),
@@ -112,7 +122,7 @@ fn spec_items(spec: char) -> Option<(Vec<Item<'static>>, bool)> {
         'z' => one(Fx(F::Offset)),
         '%' => multi(vec![L("%")]),
         // numeric in chrono but not supported here
-        'C' | 'G' | 'g' | 'U' | 'V' | 'W' | 'q' | 'u' | 'w' => one(Item::Unsupported),
+        'C' | 'U' | 'W' | 'q' => one(Item::Unsupported),
         's' => one(N(Timestamp)),
         // not numeric in chrono
         '+' => multi(vec![Item::Unsupported]),
@@ -246,6 +256,9 @@ type Hms = (u32, u32, u32, u32);
 struct Parsed {
     year: Option<i32>,
     year_mod_100: Option<i32>,
+    iso_year: Option<i32>,
+    iso_year_mod_100: Option<i32>,
+    iso_week: Option<u32>,
     month: Option<u32>,
     day: Option<u32>,
     ordinal: Option<u32>,
@@ -285,6 +298,20 @@ impl Parsed {
                 i32::try_from(v).map_err(|_| ParseError::OUT_OF_RANGE)?,
             ),
             Num::YearMod100 => consistent(&mut self.year_mod_100, range(v, 0, 99)? as i32),
+            Num::IsoYear => consistent(
+                &mut self.iso_year,
+                i32::try_from(v).map_err(|_| ParseError::OUT_OF_RANGE)?,
+            ),
+            Num::IsoYearMod100 => consistent(&mut self.iso_year_mod_100, range(v, 0, 99)? as i32),
+            Num::IsoWeek => consistent(&mut self.iso_week, range(v, 1, 53)? as u32),
+            Num::WeekdayFromMonday => consistent(
+                &mut self.weekday,
+                Weekday::from_monday0(range(v, 1, 7)? - 1),
+            ),
+            Num::WeekdayFromSunday => consistent(
+                &mut self.weekday,
+                Weekday::from_monday0((range(v, 0, 6)? + 6) % 7),
+            ),
             Num::Month => consistent(&mut self.month, range(v, 1, 12)? as u32),
             Num::Day => consistent(&mut self.day, range(v, 1, 31)? as u32),
             Num::Ordinal => consistent(&mut self.ordinal, range(v, 1, 366)? as u32),
@@ -305,6 +332,9 @@ impl Parsed {
     }
 
     fn date(&self) -> Result<Date, ParseError> {
+        if self.iso_year.is_some() || self.iso_year_mod_100.is_some() || self.iso_week.is_some() {
+            return self.iso_date();
+        }
         let year = match (self.year, self.year_mod_100) {
             (y, None) => y,
             (Some(y), Some(r)) => {
@@ -348,6 +378,40 @@ impl Parsed {
         Ok(date)
     }
 
+    fn iso_date(&self) -> Result<Date, ParseError> {
+        let iso_year = match (self.iso_year, self.iso_year_mod_100) {
+            (year, None) => year,
+            (Some(year), Some(mod_100)) => {
+                if year < 0 || year % 100 != mod_100 {
+                    return Err(ParseError::IMPOSSIBLE);
+                }
+                Some(year)
+            }
+            (None, Some(mod_100)) => Some(mod_100 + if mod_100 < 70 { 2000 } else { 1900 }),
+        }
+        .ok_or(ParseError::NOT_ENOUGH)?;
+        let week = self.iso_week.ok_or(ParseError::NOT_ENOUGH)?;
+        let weekday = self.weekday.ok_or(ParseError::NOT_ENOUGH)?;
+        let date =
+            Date::from_iso_week_date(iso_year, week, weekday).ok_or(ParseError::OUT_OF_RANGE)?;
+
+        // Calendar fields may appear alongside the ISO fields; if they do, they
+        // must describe the same date.
+        if self.year.is_some_and(|year| year != date.year())
+            || self
+                .year_mod_100
+                .is_some_and(|mod_100| date.year() < 0 || date.year() % 100 != mod_100)
+            || self.month.is_some_and(|month| month != date.month())
+            || self.day.is_some_and(|day| day != date.day())
+            || self
+                .ordinal
+                .is_some_and(|ordinal| ordinal != date.ordinal())
+        {
+            return Err(ParseError::IMPOSSIBLE);
+        }
+        Ok(date)
+    }
+
     /// Fills the missing fields from a timestamp (offset 0) and resolves them again, as chrono does.
     fn resolve_with_timestamp(
         &self,
@@ -365,6 +429,9 @@ impl Parsed {
         let mut p = Parsed {
             year: self.year,
             year_mod_100: self.year_mod_100,
+            iso_year: self.iso_year,
+            iso_year_mod_100: self.iso_year_mod_100,
+            iso_week: self.iso_week,
             month: self.month,
             day: self.day,
             ordinal: self.ordinal,
@@ -445,17 +512,18 @@ fn parse_items(s: &str, fmt: &str) -> Result<Parsed, ParseError> {
             Item::Space => s = s.trim_start(),
             Item::Num(n) => {
                 s = s.trim_start();
-                let v = if n == Num::Year && s.starts_with('-') {
+                let v = if matches!(n, Num::Year | Num::IsoYear) && s.starts_with('-') {
                     let (r, v) = number(&s[1..], 1, usize::MAX)?;
                     s = r;
                     0i64.checked_sub(v).ok_or(ParseError::OUT_OF_RANGE)?
-                } else if n == Num::Year && s.starts_with('+') {
+                } else if matches!(n, Num::Year | Num::IsoYear) && s.starts_with('+') {
                     let (r, v) = number(&s[1..], 1, usize::MAX)?;
                     s = r;
                     v
                 } else {
                     let width = match n {
-                        Num::Year => 4,
+                        Num::Year | Num::IsoYear => 4,
+                        Num::WeekdayFromMonday | Num::WeekdayFromSunday => 1,
                         Num::Ordinal => 3,
                         Num::Nanosecond => 9,
                         Num::Timestamp => usize::MAX,

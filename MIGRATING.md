@@ -84,6 +84,7 @@ for code that already speaks chrono.
 | `date.checked_add_months(Months::new(n))` | `Date::checked_add_months(n as i64)`; compat takes `Months` |
 | `NaiveDateTime::parse_from_str(s, fmt)` | The same name; specifiers below |
 | `date.format(...)` | `Date::format(pattern)` (date specifiers only) |
+| `date.iso_week()`, `NaiveDate::from_iso_week_date(...)` | `Date::iso_week() -> IsoWeek`, `Date::from_iso_week_date(...)`; `IsoWeek` has `year()`, `week()` and `weekday()` |
 
 ## What kaal does not cover
 

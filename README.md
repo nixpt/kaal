@@ -13,6 +13,7 @@ rule, and the Chinese lunisolar calendar (1901-2100, with leap months)
 - RFC 2822 formatting and parsing (`to_rfc2822`, `parse_rfc2822`), obsolete
 zones and comments included
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
+- ISO 8601 week dates (`IsoWeek`, `Date::iso_week`, `Date::from_iso_week_date`) with `%G %g %V %u %w`
 - month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
 the day to the end of the target month as chrono does
 - rounding of spans, instants and civil values to a unit (`duration_round`,
