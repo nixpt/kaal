@@ -30,6 +30,9 @@ operations are linear merges of the sorted segments
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`; `Interval` serializes as `{start, end}` and `Timeline`
   as a canonical array of these
+- optional `rand` feature (rand 0.9): a `StandardUniform` distribution for
+  `Timestamp`, `Date` and `NaiveDateTime` (`rng.random()`), plus bounded
+  `rng.random_range(low..=high)` for all three
 - `kaal::compat`: chrono-shaped names (`Utc`, `DateTime`, `Duration`,
   `SecondsFormat`, `NaiveDate`, `Months`, `Local`) so a migration mostly changes a
   `use` line
