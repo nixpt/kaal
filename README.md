@@ -11,7 +11,9 @@ zones and comments included
 - month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
 the day to the end of the target month as chrono does
 - rounding of spans, instants and civil values to a unit (`duration_round`,
-`duration_trunc`), measured from the Unix epoch
+`duration_trunc`), measured from the Unix epoch, plus calendar-boundary
+rounding to a weekday or month start (the time of day is preserved), with
+zone-aware `_in_zone` variants that use TZ rules and refuse DST gaps and folds
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`

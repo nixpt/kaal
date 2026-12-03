@@ -65,6 +65,24 @@
 //! );
 //! ```
 //!
+//! Calendar boundaries do not need a span: a [`Date`] rounds to the nearest day
+//! of the week or to the nearest month start.
+//!
+//! ```
+//! use kaal::{Date, Weekday};
+//!
+//! let monday = Date::from_ymd(2024, 1, 1).unwrap();
+//! assert_eq!(monday.round_to_weekday(Weekday::Thu).unwrap().to_string(), "2024-01-04");
+//! assert_eq!(monday.trunc_to_month().to_string(), "2024-01-01");
+//! ```
+//!
+//! [`NaiveDateTime`] and [`Zoned`] offer the same four boundaries and keep the
+//! time of day; a `Zoned` also keeps its fixed offset, so no gap or fold has to
+//! be resolved. With the `std` feature, the `_in_zone` variants take a
+//! `tz::TimeZoneData` and use its real rules instead: the offset follows the
+//! zone, and a rounded wall time that falls in a DST gap or a repeated hour
+//! returns `None` rather than a guess.
+//!
 //! ## Differences from chrono
 //!
 //! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
@@ -83,6 +101,11 @@
 //!   zero and truncates toward it. A [`Date`] rounds its midnight and returns
 //!   `None` when the unit leaves a time of day behind. chrono 0.4.45 no longer
 //!   exports these methods, so the rules are the last published ones.
+//! * Calendar-boundary rounding (`round_to_weekday`, `trunc_to_weekday`,
+//!   `round_to_month`, `trunc_to_month` on [`Date`], [`NaiveDateTime`] and
+//!   [`Zoned`], plus the `_in_zone` forms) has no chrono equivalent, so nothing
+//!   constrains its shape. The date-time forms move only the date and keep the
+//!   clock time.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second
