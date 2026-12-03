@@ -25,6 +25,46 @@
 //! assert_eq!(tokyo.format("%Y-%m-%d %H:%M").unwrap(), "2023-11-15 09:13");
 //! ```
 //!
+//! ## Rounding
+//!
+//! `duration_round` and `duration_trunc` take a [`Span`] as the unit and count
+//! whole multiples from the Unix epoch: rounding picks the nearest multiple,
+//! halves away from zero, and truncation moves toward the epoch.
+//!
+//! ```
+//! use kaal::{Date, NaiveDateTime, Span, Timestamp, Time};
+//!
+//! assert_eq!(
+//!     Span::seconds(90).duration_round(Span::minutes(1)).unwrap(),
+//!     Span::minutes(2)
+//! );
+//! assert_eq!(
+//!     Span::seconds(90).duration_trunc(Span::minutes(1)).unwrap(),
+//!     Span::minutes(1)
+//! );
+//!
+//! let t = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+//! assert_eq!(
+//!     t.duration_round(Span::seconds(1)).unwrap().to_string(),
+//!     "2023-11-14T22:13:21Z"
+//! );
+//! assert_eq!(
+//!     t.duration_trunc(Span::seconds(1)).unwrap().to_string(),
+//!     "2023-11-14T22:13:20Z"
+//! );
+//!
+//! // Civil values are read as UTC.
+//! let dt = NaiveDateTime::new(
+//!     Date::from_ymd(2024, 1, 1).unwrap(),
+//!     Time::from_hms_nano(22, 13, 20, 500_000_000).unwrap(),
+//! );
+//! assert_eq!(dt.duration_round(Span::minutes(1)).unwrap().time().to_string(), "22:13:00");
+//! assert_eq!(
+//!     Date::from_ymd(2024, 1, 1).unwrap().duration_trunc(Span::days(7)).unwrap().to_string(),
+//!     "2023-12-28"
+//! );
+//! ```
+//!
 //! ## Differences from chrono
 //!
 //! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
@@ -38,8 +78,11 @@
 //! * Month arithmetic ([`Months`], `checked_add_months` on [`Date`],
 //!   [`NaiveDateTime`], [`Timestamp`] and [`Zoned`]) clamps the day to the last
 //!   day of the target month, as chrono does.
-//! * Not provided: rounding of date-times (chrono's `DateTime::duration_round`),
-//!   though [`Span`] has `duration_round` and `duration_trunc`.
+//! * Rounding ([`Span`], [`Timestamp`], [`Zoned`], [`NaiveDateTime`], [`Date`]
+//!   and the compat `DateTime`) measures from the Unix epoch, halves away from
+//!   zero and truncates toward it. A [`Date`] rounds its midnight and returns
+//!   `None` when the unit leaves a time of day behind. chrono 0.4.45 no longer
+//!   exports these methods, so the rules are the last published ones.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second

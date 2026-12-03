@@ -612,6 +612,24 @@ impl<Tz: TimeZone> DateTime<Tz> {
     pub fn checked_sub_months(self, months: Months) -> Option<DateTime<Tz>> {
         self.shift_months(-(months.as_u32() as i64))
     }
+    /// Rounds the instant to the nearest multiple of `duration` counted from
+    /// the Unix epoch, halves away from zero; `None` for a zero duration.
+    pub fn duration_round(self, duration: Duration) -> Option<DateTime<Tz>> {
+        self.z
+            .timestamp()
+            .duration_round(duration)
+            .map(|ts| DateTime::from_parts(ts, self.tz))
+    }
+
+    /// Rounds the instant toward the epoch to a multiple of `duration`; `None`
+    /// for a zero duration.
+    pub fn duration_trunc(self, duration: Duration) -> Option<DateTime<Tz>> {
+        self.z
+            .timestamp()
+            .duration_trunc(duration)
+            .map(|ts| DateTime::from_parts(ts, self.tz))
+    }
+
     fn shift_months(self, months: i64) -> Option<DateTime<Tz>> {
         let date = self.z.date().checked_add_months(months)?;
         let time = self.z.time();

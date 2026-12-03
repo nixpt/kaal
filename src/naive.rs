@@ -1,5 +1,5 @@
 use crate::error::ParseError;
-use crate::{Date, Time, Timestamp};
+use crate::{Date, Span, Time, Timestamp};
 
 /// A calendar date and a time of day with no zone.
 ///
@@ -57,6 +57,39 @@ impl NaiveDateTime {
         Timestamp::new(secs, t.nanosecond()).unwrap_or(Timestamp::MAX)
     }
 
+    /// Rounds this date and time, read as UTC, to the nearest multiple of
+    /// `unit` counted from the Unix epoch, halves away from zero; `None` for a
+    /// zero unit or a result outside the supported range.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+    /// );
+    /// assert_eq!(dt.duration_round(Span::seconds(1)).unwrap().time().to_string(), "22:13:21");
+    /// ```
+    pub fn duration_round(self, unit: Span) -> Option<NaiveDateTime> {
+        from_timestamp(self.and_utc().duration_round(unit)?)
+    }
+
+    /// Rounds this date and time, read as UTC, toward the epoch to a multiple
+    /// of `unit`; `None` for a zero unit.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2023, 11, 14).unwrap(),
+    ///     Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+    /// );
+    /// assert_eq!(dt.duration_trunc(Span::minutes(1)).unwrap().time().to_string(), "22:13:00");
+    /// ```
+    pub fn duration_trunc(self, unit: Span) -> Option<NaiveDateTime> {
+        from_timestamp(self.and_utc().duration_trunc(unit)?)
+    }
+
     /// Parses `s` by a strptime-style `fmt` with chrono's rules, errors included.
     ///
     /// The format needs a date (year with month and day, or year with day of
@@ -82,6 +115,14 @@ impl Date {
     }
 }
 
+/// The civil fields of `ts` read as UTC; `None` outside the supported years.
+fn from_timestamp(ts: Timestamp) -> Option<NaiveDateTime> {
+    let secs = ts.as_secs();
+    let date = Date::from_days_since_epoch(secs.div_euclid(86_400))?;
+    let time = Time::from_secs_of_day(secs.rem_euclid(86_400) as u32, ts.subsec_nanos());
+    Some(NaiveDateTime { date, time })
+}
+
 /// Checks a strftime pattern without formatting a value.
 ///
 /// Returns the error [`Timestamp::format`] would return for the pattern, so a
@@ -93,6 +134,39 @@ pub fn validate_format(pattern: &str) -> Result<(), crate::FormatError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_civil_fields() {
+        let dt = NaiveDateTime::new(
+            Date::from_ymd(2023, 11, 14).unwrap(),
+            Time::from_hms_nano(22, 13, 20, 750_000_000).unwrap(),
+        );
+        assert_eq!(
+            dt.duration_round(Span::seconds(1)).unwrap().time(),
+            Time::from_hms_nano(22, 13, 21, 0).unwrap()
+        );
+        assert_eq!(
+            dt.duration_trunc(Span::minutes(1)).unwrap().time(),
+            Time::from_hms_nano(22, 13, 0, 0).unwrap()
+        );
+        // Before the epoch the same rule as instants applies.
+        let before = NaiveDateTime::new(
+            Date::from_ymd(1969, 12, 31).unwrap(),
+            Time::from_hms_nano(23, 59, 59, 500_000_000).unwrap(),
+        );
+        assert_eq!(
+            before.duration_round(Span::seconds(1)).unwrap().time(),
+            Time::from_hms_nano(23, 59, 59, 0).unwrap()
+        );
+        assert_eq!(
+            before.duration_trunc(Span::seconds(1)).unwrap(),
+            NaiveDateTime::new(
+                Date::from_ymd(1970, 1, 1).unwrap(),
+                Time::from_hms_nano(0, 0, 0, 0).unwrap()
+            )
+        );
+        assert_eq!(dt.duration_round(Span::ZERO), None);
+    }
 
     #[test]
     fn months_keep_the_time_of_day() {

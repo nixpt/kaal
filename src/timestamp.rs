@@ -133,6 +133,32 @@ impl Timestamp {
             .checked_sub_months(months)
             .map(|z| z.timestamp())
     }
+
+    /// Rounds the instant to the nearest multiple of `unit` counted from the
+    /// Unix epoch, halves away from zero; `None` for a zero unit or out of range.
+    ///
+    /// ```
+    /// use kaal::{Span, Timestamp};
+    ///
+    /// let t = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+    /// assert_eq!(t.duration_round(Span::seconds(1)).unwrap().to_string(), "2023-11-14T22:13:21Z");
+    /// ```
+    pub fn duration_round(self, unit: Span) -> Option<Timestamp> {
+        Timestamp::from_total_nanos(crate::span::round_nanos(self.total_nanos(), unit, true)?)
+    }
+
+    /// Rounds the instant toward the epoch to a multiple of `unit`; `None` for a
+    /// zero unit.
+    ///
+    /// ```
+    /// use kaal::{Span, Timestamp};
+    ///
+    /// let t = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+    /// assert_eq!(t.duration_trunc(Span::seconds(1)).unwrap().to_string(), "2023-11-14T22:13:20Z");
+    /// ```
+    pub fn duration_trunc(self, unit: Span) -> Option<Timestamp> {
+        Timestamp::from_total_nanos(crate::span::round_nanos(self.total_nanos(), unit, false)?)
+    }
     /// `self - earlier` as a signed span.
     pub fn signed_duration_since(self, earlier: Timestamp) -> Span {
         Span::from_total_nanos(self.total_nanos() - earlier.total_nanos())
@@ -240,6 +266,85 @@ impl FromStr for Timestamp {
 mod tests {
     use super::*;
 
+    fn rand64(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state
+    }
+
+    fn rand128(state: &mut u64) -> i128 {
+        ((rand64(state) as i128) << 64) | rand64(state) as i128
+    }
+
+    /// The multiple of `u` nearest to `x`, halves away from zero.
+    fn nearest_multiple(x: i128, u: i128) -> i128 {
+        let below = x.div_euclid(u) * u;
+        let above = below + u;
+        match (x - below).cmp(&(above - x)) {
+            core::cmp::Ordering::Less => below,
+            core::cmp::Ordering::Greater => above,
+            core::cmp::Ordering::Equal if x >= 0 => above,
+            core::cmp::Ordering::Equal => below,
+        }
+    }
+
+    #[test]
+    fn rounding_invariants_hold() {
+        let mut state = 0x9E37_79B9_7F4A_7C15;
+        let min = Timestamp::MIN.total_nanos();
+        let max = Timestamp::MAX.total_nanos();
+        let max_unit = Span::MAX.total_nanos();
+        for _ in 0..100_000 {
+            let n = rand128(&mut state).rem_euclid(max - min + 1) + min;
+            let instant = Timestamp::from_total_nanos(n).unwrap();
+            let raw_unit = rand128(&mut state).rem_euclid(max_unit) + 1;
+            let unit = if raw_unit <= i64::MAX as i128 {
+                Span::nanoseconds(raw_unit as i64)
+            } else {
+                Span::milliseconds((raw_unit / 1_000_000) as i64)
+            };
+            let u = unit.total_nanos();
+
+            let truncated = instant
+                .duration_trunc(unit)
+                .expect("truncation never leaves the range");
+            let s = truncated.total_nanos();
+            assert_eq!(s % u, 0, "trunc({n}, {u}) = {s} is not a multiple");
+            assert!((n - s).abs() < u, "trunc({n}, {u}) = {s} is a unit away");
+            assert!(
+                s.abs() <= n.abs(),
+                "trunc({n}, {u}) = {s} moved away from the epoch"
+            );
+            assert_eq!(truncated.duration_trunc(unit), Some(truncated));
+            assert_eq!(truncated.duration_round(unit), Some(truncated));
+
+            match instant.duration_round(unit) {
+                Some(rounded) => {
+                    let r = rounded.total_nanos();
+                    assert_eq!(r % u, 0, "round({n}, {u}) = {r} is not a multiple");
+                    assert!(
+                        (r - n).abs() * 2 <= u,
+                        "round({n}, {u}) = {r} is over half a unit away"
+                    );
+                    assert_eq!(rounded.duration_round(unit), Some(rounded));
+                    assert_eq!(rounded.duration_trunc(unit), Some(rounded));
+                    if (r - n).abs() * 2 == u {
+                        let below = n.div_euclid(u) * u;
+                        assert_eq!(r, if n >= 0 { below + u } else { below });
+                    }
+                }
+                None => {
+                    let nearest = nearest_multiple(n, u);
+                    assert!(
+                        nearest < min || nearest > max,
+                        "round({n}, {u}) returned None but {nearest} is representable"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn bounds_match_documented_years() {
         assert_eq!(Timestamp::MIN.to_string(), "-262143-01-01T00:00:00Z");
@@ -267,6 +372,32 @@ mod tests {
         assert_eq!((b.as_secs(), b.subsec_nanos()), (101, 250_000_000));
         assert_eq!(b - a, Span::milliseconds(750));
         assert!(Timestamp::MAX.checked_add(Span::nanoseconds(1)).is_none());
+    }
+
+    #[test]
+    fn rounding_instants() {
+        let t = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+        assert_eq!(
+            t.duration_round(Span::seconds(1)).unwrap().to_string(),
+            "2023-11-14T22:13:21Z"
+        );
+        assert_eq!(
+            t.duration_trunc(Span::seconds(1)).unwrap().to_string(),
+            "2023-11-14T22:13:20Z"
+        );
+        // Before the epoch: halves away from zero, truncation toward the epoch.
+        let half = Timestamp::parse_rfc3339("1969-12-31T23:59:59.500Z").unwrap();
+        assert_eq!(
+            half.duration_round(Span::seconds(1)).unwrap().to_string(),
+            "1969-12-31T23:59:59Z"
+        );
+        assert_eq!(
+            half.duration_trunc(Span::seconds(1)).unwrap().to_string(),
+            "1970-01-01T00:00:00Z"
+        );
+        assert_eq!(t.duration_round(Span::ZERO), None);
+        // `MAX` has an odd nanosecond field, so rounding up to 2 ns leaves the range.
+        assert_eq!(Timestamp::MAX.duration_round(Span::nanoseconds(2)), None);
     }
 
     #[test]

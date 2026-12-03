@@ -1,7 +1,7 @@
 # kaal
 
-काल: a std-only time library for Rust, built as a drop-in for the parts of
-chrono that most programs use.
+काल: a time library for Rust, built as a drop-in for the parts of chrono that
+most programs use, with a `no_std` mode for the rest.
 
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
@@ -10,6 +10,8 @@ zones and comments included
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
 - month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
 the day to the end of the target month as chrono does
+- rounding of spans, instants and civil values to a unit (`duration_round`,
+`duration_trunc`), measured from the Unix epoch
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`

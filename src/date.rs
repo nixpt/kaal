@@ -1,3 +1,4 @@
+use crate::Span;
 use crate::civil;
 use crate::error::ParseError;
 use crate::heap::*;
@@ -220,6 +221,49 @@ impl Date {
     /// The signed number of days from `other` to `self`.
     pub fn days_since(self, other: Date) -> i64 {
         self.days_since_epoch() - other.days_since_epoch()
+    }
+
+    /// Rounds the date's midnight, read as UTC, to the nearest multiple of
+    /// `unit` counted from the Unix epoch; `None` for a zero unit, a result
+    /// outside the supported years, or a unit that does not leave the instant
+    /// at midnight (for example five hours).
+    ///
+    /// ```
+    /// use kaal::{Date, Span};
+    ///
+    /// let d = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(d.duration_round(Span::days(7)).unwrap().to_string(), "2024-01-04");
+    /// assert_eq!(d.duration_round(Span::hours(5)), None);
+    /// ```
+    pub fn duration_round(self, unit: Span) -> Option<Date> {
+        self.midnight_rounded(unit, true)
+    }
+
+    /// Rounds the date's midnight, read as UTC, toward the epoch to a multiple
+    /// of `unit`; `None` for a zero unit or a unit that does not leave the
+    /// instant at midnight.
+    ///
+    /// ```
+    /// use kaal::{Date, Span};
+    ///
+    /// let d = Date::from_ymd(2024, 1, 1).unwrap();
+    /// assert_eq!(d.duration_trunc(Span::days(7)).unwrap().to_string(), "2023-12-28");
+    /// ```
+    pub fn duration_trunc(self, unit: Span) -> Option<Date> {
+        self.midnight_rounded(unit, false)
+    }
+
+    fn midnight_rounded(self, unit: Span, round: bool) -> Option<Date> {
+        let midnight = crate::NaiveDateTime::new(self, Time::from_secs_of_day(0, 0));
+        let shifted = if round {
+            midnight.duration_round(unit)?
+        } else {
+            midnight.duration_trunc(unit)?
+        };
+        if shifted.time() != Time::from_secs_of_day(0, 0) {
+            return None;
+        }
+        Some(shifted.date())
     }
 
     /// Formats with strftime patterns. Time-of-day and zone specifiers are rejected.
@@ -447,6 +491,19 @@ mod tests {
                 .checked_sub_months(1),
             None
         );
+    }
+
+    #[test]
+    fn rounding_dates() {
+        let d = Date::from_ymd(2024, 1, 1).unwrap();
+        assert_eq!(
+            d.duration_trunc(Span::days(7)),
+            Date::from_ymd(2023, 12, 28)
+        );
+        assert_eq!(d.duration_round(Span::days(7)), Date::from_ymd(2024, 1, 4));
+        assert_eq!(d.duration_round(Span::hours(12)), Some(d));
+        assert_eq!(d.duration_round(Span::hours(5)), None);
+        assert_eq!(d.duration_trunc(Span::ZERO), None);
     }
 
     #[test]

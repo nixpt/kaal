@@ -4,7 +4,7 @@ use crate::format::{self, Fields};
 use crate::heap::*;
 use crate::rfc2822;
 use crate::rfc3339::{self, SecondsFormat};
-use crate::{Offset, Timestamp};
+use crate::{Offset, Span, Timestamp};
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
@@ -68,6 +68,18 @@ impl Zoned {
             self.time(),
             self.off,
         )
+    }
+
+    /// Rounds the instant to the nearest multiple of `unit` counted from the
+    /// Unix epoch, keeping the offset; `None` for a zero unit or out of range.
+    pub fn duration_round(self, unit: Span) -> Option<Zoned> {
+        Some(Zoned::new(self.ts.duration_round(unit)?, self.off))
+    }
+
+    /// Rounds the instant toward the epoch to a multiple of `unit`, keeping the
+    /// offset; `None` for a zero unit.
+    pub fn duration_trunc(self, unit: Span) -> Option<Zoned> {
+        Some(Zoned::new(self.ts.duration_trunc(unit)?, self.off))
     }
 
     fn local_parts(&self) -> (i64, u32) {
@@ -252,6 +264,20 @@ mod tests {
             z.checked_sub_months(1).unwrap().to_rfc3339(),
             "2019-12-31T23:30:00+01:00"
         );
+    }
+
+    #[test]
+    fn rounding_keeps_the_offset() {
+        let z: Zoned = "2023-11-14T22:13:20.750+05:30".parse().unwrap();
+        assert_eq!(
+            z.duration_round(Span::seconds(1)).unwrap().to_rfc3339(),
+            "2023-11-14T22:13:21+05:30"
+        );
+        assert_eq!(
+            z.duration_trunc(Span::minutes(1)).unwrap().to_rfc3339(),
+            "2023-11-14T22:13:00+05:30"
+        );
+        assert_eq!(z.duration_round(Span::ZERO), None);
     }
 
     #[test]

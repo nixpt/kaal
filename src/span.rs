@@ -9,6 +9,24 @@ const NANOS_PER_SEC: i128 = 1_000_000_000;
 /// Same bound as chrono's `TimeDelta`: `i64::MAX` milliseconds either way.
 const MAX_NANOS: i128 = i64::MAX as i128 * NANOS_PER_MILLI;
 
+/// Rounds `nanos` to a multiple of `unit`: nearest with halves away from zero,
+/// or toward zero when `round` is false. `None` for a zero unit.
+pub(crate) fn round_nanos(nanos: i128, unit: Span, round: bool) -> Option<i128> {
+    let unit = unit.total_nanos().abs();
+    if unit == 0 {
+        return None;
+    }
+    let quotient = nanos / unit;
+    let remainder = nanos % unit;
+    let magnitude = quotient.abs() * unit
+        + if round && remainder.abs() * 2 >= unit {
+            unit
+        } else {
+            0
+        };
+    Some(if nanos < 0 { -magnitude } else { magnitude })
+}
+
 /// A signed length of time with nanosecond resolution.
 ///
 /// The range is `±i64::MAX` milliseconds, the same as chrono's `TimeDelta`,
@@ -177,25 +195,14 @@ impl Span {
     /// negative unit is used as its magnitude, so the result is a multiple of
     /// it either way.
     pub fn duration_round(self, unit: Span) -> Option<Span> {
-        let unit = unit.nanos.abs();
-        if unit == 0 {
-            return None;
-        }
-        let quotient = self.nanos / unit;
-        let remainder = self.nanos % unit;
-        let rounded = quotient.abs() * unit + if remainder.abs() * 2 >= unit { unit } else { 0 };
-        Span::from_total_nanos(if self.nanos < 0 { -rounded } else { rounded })
+        Span::from_total_nanos(round_nanos(self.nanos, unit, true)?)
     }
 
     /// Truncates to a multiple of `unit`, toward zero.
     ///
     /// `None` when `unit` is zero. A negative unit is used as its magnitude.
     pub fn duration_trunc(self, unit: Span) -> Option<Span> {
-        let unit = unit.nanos.abs();
-        if unit == 0 {
-            return None;
-        }
-        Span::from_total_nanos(self.nanos / unit * unit)
+        Span::from_total_nanos(round_nanos(self.nanos, unit, false)?)
     }
 
     /// Converts from `std::time::Duration`; fails above [`Span::MAX`].
@@ -322,6 +329,90 @@ impl fmt::Debug for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rand64(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state
+    }
+
+    fn rand128(state: &mut u64) -> i128 {
+        ((rand64(state) as i128) << 64) | rand64(state) as i128
+    }
+
+    /// The multiple of `u` nearest to `x`, halves away from zero.
+    fn nearest_multiple(x: i128, u: i128) -> i128 {
+        let below = x.div_euclid(u) * u;
+        let above = below + u;
+        match (x - below).cmp(&(above - x)) {
+            core::cmp::Ordering::Less => below,
+            core::cmp::Ordering::Greater => above,
+            core::cmp::Ordering::Equal if x >= 0 => above,
+            core::cmp::Ordering::Equal => below,
+        }
+    }
+
+    #[test]
+    fn rounding_invariants_hold() {
+        let mut state = 0x1234_5678_9ABC_DEF0;
+        let max = Span::MAX.nanos;
+        for _ in 0..100_000 {
+            let x = rand128(&mut state).rem_euclid(2 * max + 1) - max;
+            let unit = Span {
+                nanos: rand128(&mut state).rem_euclid(max) + 1,
+            };
+            let span = Span { nanos: x };
+            let u = unit.nanos;
+
+            let truncated = span
+                .duration_trunc(unit)
+                .expect("truncation never leaves the range");
+            let t = truncated.nanos;
+            assert_eq!(t % u, 0, "trunc({x}, {u}) = {t} is not a multiple");
+            assert!((x - t).abs() < u, "trunc({x}, {u}) = {t} is a unit away");
+            assert!(
+                t.abs() <= x.abs(),
+                "trunc({x}, {u}) = {t} moved away from zero"
+            );
+            assert_eq!(truncated.duration_trunc(unit), Some(truncated));
+            assert_eq!(truncated.duration_round(unit), Some(truncated));
+            assert_eq!(
+                Span { nanos: -x }.duration_trunc(unit),
+                Some(Span { nanos: -t }),
+                "truncation must be sign-symmetric"
+            );
+
+            match span.duration_round(unit) {
+                Some(rounded) => {
+                    let r = rounded.nanos;
+                    assert_eq!(r % u, 0, "round({x}, {u}) = {r} is not a multiple");
+                    assert!(
+                        (r - x).abs() * 2 <= u,
+                        "round({x}, {u}) = {r} is over half a unit away"
+                    );
+                    assert_eq!(rounded.duration_round(unit), Some(rounded));
+                    assert_eq!(rounded.duration_trunc(unit), Some(rounded));
+                    assert_eq!(
+                        Span { nanos: -x }.duration_round(unit),
+                        Some(Span { nanos: -r }),
+                        "rounding must be sign-symmetric"
+                    );
+                    if (r - x).abs() * 2 == u {
+                        let below = x.div_euclid(u) * u;
+                        assert_eq!(r, if x >= 0 { below + u } else { below });
+                    }
+                }
+                None => {
+                    let nearest = nearest_multiple(x, u);
+                    assert!(
+                        nearest < -max || nearest > max,
+                        "round({x}, {u}) returned None but {nearest} is representable"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn truncation_toward_zero() {

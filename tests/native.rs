@@ -169,6 +169,22 @@ fn system_tzif_files() {
     }
 }
 
+#[test]
+fn compat_datetime_rounds_like_timestamp() {
+    use kaal::compat as k;
+    let ts = Timestamp::parse_rfc3339("2023-11-14T22:13:20.750Z").unwrap();
+    let dt = k::DateTime::from_timestamp(ts.as_secs(), ts.subsec_nanos()).unwrap();
+    assert_eq!(
+        dt.duration_round(Span::seconds(1)).unwrap().timestamp(),
+        ts.duration_round(Span::seconds(1)).unwrap().as_secs()
+    );
+    assert_eq!(
+        dt.duration_trunc(Span::seconds(1)).unwrap().to_rfc3339(),
+        "2023-11-14T22:13:20+00:00"
+    );
+    assert!(dt.duration_round(Span::ZERO).is_none());
+}
+
 #[cfg(feature = "std")]
 #[test]
 fn local_is_utc_without_a_zone() {
