@@ -121,8 +121,10 @@ impl Zoned {
         s
     }
 
-    /// Parses RFC 2822 exactly as chrono's `DateTime::parse_from_rfc2822` does,
-    /// obsolete zone names, comments and short years included.
+    /// Parses RFC 2822 as chrono's `DateTime::parse_from_rfc2822` does, with
+    /// the same accepted inputs and error kinds: obsolete zone names, nested
+    /// comments and short years included. The one difference is a leap second
+    /// (`:60`), read as the first instant of the next second.
     pub fn parse_rfc2822(s: &str) -> Result<Zoned, ParseError> {
         rfc2822::parse(s)
     }
