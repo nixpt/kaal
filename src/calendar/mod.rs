@@ -26,7 +26,9 @@
 mod bikram_sambat_data;
 
 use crate::Date;
+use crate::error::ParseError;
 use core::fmt;
+use core::str::FromStr;
 
 /// A date in a calendar other than Gregorian.
 ///
@@ -416,6 +418,44 @@ impl fmt::Display for JapaneseEra {
     }
 }
 
+/// English month names, Baisakh to Chaitra.
+pub const MONTH_NAMES: [&str; 12] = [
+    "Baisakh", "Jestha", "Ashar", "Shrawan", "Bhadra", "Ashwin", "Kartik", "Mangsir", "Poush",
+    "Magh", "Falgun", "Chaitra",
+];
+
+/// Nepali month names in Devanagari, Baisakh to Chaitra.
+pub const MONTH_NAMES_NEPALI: [&str; 12] = [
+    "बैशाख",
+    "जेठ",
+    "असार",
+    "श्रावण",
+    "भदौ",
+    "असोज",
+    "कार्तिक",
+    "मंसिर",
+    "पौष",
+    "माघ",
+    "फाल्गुन",
+    "चैत",
+];
+
+/// Other spellings accepted when parsing, indexed by month.
+const MONTH_ALIASES: [&[&str]; 12] = [
+    &["Baishakh"],
+    &["Jetha"],
+    &["Ashadh", "Ashad", "Asar"],
+    &["Sawan", "Shravan", "साउन"],
+    &["Bhada"],
+    &["Asoj", "Ashoj", "Ashvin"],
+    &["Kartika"],
+    &["Marga"],
+    &["Pus", "Push"],
+    &["Magha"],
+    &["Phalgun", "Fagun", "फागुन"],
+    &["Chait", "चैत्र"],
+];
+
 /// A date in the Bikram Sambat (Nepali) calendar.
 ///
 /// Months are solar and start at the sun's passage into a zodiac sign, so their
@@ -461,6 +501,34 @@ impl BikramSambat {
     /// The day of the month.
     pub fn day(&self) -> u32 {
         self.day
+    }
+
+    /// The English month name.
+    pub fn month_name(&self) -> &'static str {
+        MONTH_NAMES[(self.month - 1) as usize]
+    }
+
+    /// The Nepali month name in Devanagari.
+    pub fn month_name_nepali(&self) -> &'static str {
+        MONTH_NAMES_NEPALI[(self.month - 1) as usize]
+    }
+
+    /// Parses a Bikram Sambat date.
+    ///
+    /// Accepts `2081-01-15`, `2081/1/15`, `2081.01.15`, `2081 01 15`,
+    /// `2081 Baisakh 15`, `15 Baisakh 2081`, Devanagari digits
+    /// (`२०८१-०१-१५`), Nepali month names (`१५ बैशाख २०८१`) and common
+    /// spellings such as `Baishakh`, `Asoj` and `साउन`.
+    ///
+    /// ```
+    /// use kaal::calendar::BikramSambat;
+    ///
+    /// let date: BikramSambat = "२०८१-०१-१५".parse().unwrap();
+    /// assert_eq!((date.year(), date.month(), date.day()), (2081, 1, 15));
+    /// assert_eq!("१५ बैशाख २०८१".parse::<BikramSambat>().unwrap(), date);
+    /// ```
+    pub fn parse(s: &str) -> Result<BikramSambat, ParseError> {
+        parse_bikram_sambat(s)
     }
 }
 
@@ -516,6 +584,74 @@ impl fmt::Display for BikramSambat {
         write_year(f, self.year)?;
         write!(f, "-{:02}-{:02}", self.month, self.day)
     }
+}
+
+impl FromStr for BikramSambat {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<BikramSambat, ParseError> {
+        parse_bikram_sambat(s)
+    }
+}
+
+fn parse_bikram_sambat(s: &str) -> Result<BikramSambat, ParseError> {
+    let mut tokens = s
+        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '/' | '.'))
+        .filter(|token| !token.is_empty());
+    let first = tokens.next().ok_or(ParseError::TOO_SHORT)?;
+    let second = tokens.next().ok_or(ParseError::TOO_SHORT)?;
+    let third = tokens.next().ok_or(ParseError::TOO_SHORT)?;
+    if tokens.next().is_some() {
+        return Err(ParseError::TOO_LONG);
+    }
+
+    // A four-digit field is the year, so both `2081 Baisakh 15` and
+    // `15 Baisakh 2081` work.
+    let (year, month, day) = match (number(first), number(third)) {
+        (Some(year), _) if year >= 1000 => (year, second, third),
+        (_, Some(year)) if year >= 1000 => (year, second, first),
+        _ => return Err(ParseError::INVALID),
+    };
+    let month = match number(month) {
+        Some(month @ 1..=12) => month,
+        Some(_) => return Err(ParseError::OUT_OF_RANGE),
+        None => month_from_name(month).ok_or(ParseError::INVALID)?,
+    };
+    let day = number(day).ok_or(ParseError::INVALID)?;
+    let year = i32::try_from(year).map_err(|_| ParseError::OUT_OF_RANGE)?;
+    BikramSambat::from_ymd(year, month, day).ok_or(ParseError::OUT_OF_RANGE)
+}
+
+/// ASCII or Devanagari digits.
+fn number(token: &str) -> Option<u32> {
+    if token.is_empty() {
+        return None;
+    }
+    let mut value = 0u32;
+    for c in token.chars() {
+        let digit = match c {
+            '0'..='9' => c as u32 - '0' as u32,
+            '०'..='९' => c as u32 - '०' as u32,
+            _ => return None,
+        };
+        value = value.checked_mul(10)?.checked_add(digit)?;
+    }
+    Some(value)
+}
+
+fn month_from_name(token: &str) -> Option<u32> {
+    MONTH_NAMES
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(token))
+        .or_else(|| MONTH_NAMES_NEPALI.iter().position(|name| *name == token))
+        .or_else(|| {
+            MONTH_ALIASES.iter().position(|aliases| {
+                aliases
+                    .iter()
+                    .any(|alias| alias.eq_ignore_ascii_case(token))
+            })
+        })
+        .map(|index| index as u32 + 1)
 }
 
 #[cfg(test)]
@@ -734,5 +870,74 @@ mod tests {
         // The day after the table ends is the first one not covered.
         let after = Date::from_days_since_epoch(days).unwrap();
         assert_eq!(BikramSambat::from_gregorian(after), None);
+    }
+
+    #[test]
+    fn bikram_sambat_month_names() {
+        let baisakh = BikramSambat::from_ymd(2081, 1, 15).unwrap();
+        assert_eq!(MONTH_NAMES.len(), 12);
+        assert_eq!(MONTH_NAMES_NEPALI.len(), 12);
+        assert_eq!(baisakh.month_name(), "Baisakh");
+        assert_eq!(baisakh.month_name_nepali(), "बैशाख");
+        assert_eq!(
+            BikramSambat::from_ymd(2083, 12, 1).unwrap().month_name(),
+            "Chaitra"
+        );
+        assert_eq!(
+            BikramSambat::from_ymd(2081, 6, 1)
+                .unwrap()
+                .month_name_nepali(),
+            "असोज"
+        );
+    }
+
+    #[test]
+    fn bikram_sambat_parsing() {
+        let date = BikramSambat::from_ymd(2081, 1, 15).unwrap();
+        for text in [
+            "2081-01-15",
+            "2081/1/15",
+            "2081.01.15",
+            "2081 01 15",
+            "2081 Baisakh 15",
+            "2081 Baishakh 15",
+            "15 Baisakh 2081",
+            "15 baisakh 2081",
+            "२०८१-०१-१५",
+            "२०८१/०१/१५",
+            "१५ बैशाख २०८१",
+            "2081 बैशाख 15",
+        ] {
+            assert_eq!(text.parse::<BikramSambat>().unwrap(), date, "{text}");
+        }
+        assert_eq!(
+            BikramSambat::from_ymd(2081, 6, 1).unwrap().month_name(),
+            "Ashwin"
+        );
+        assert_eq!(
+            "1 Asoj 2081".parse::<BikramSambat>().unwrap(),
+            BikramSambat::from_ymd(2081, 6, 1).unwrap()
+        );
+        assert_eq!(
+            "१ साउन २०८१".parse::<BikramSambat>().unwrap(),
+            BikramSambat::from_ymd(2081, 4, 1).unwrap()
+        );
+        assert_eq!(date.to_string().parse::<BikramSambat>().unwrap(), date);
+        for bad in [
+            "",
+            "2081-01",
+            "2081-01-01-01",
+            "2081-13-01",
+            "2081-00-01",
+            "2081-01-00",
+            "2081-01-99",
+            "1974-01-01",
+            "2101-01-01",
+            "2081-Foo-01",
+            "2081-01-x",
+            "2081-01-01 extra",
+        ] {
+            assert!(bad.parse::<BikramSambat>().is_err(), "{bad}");
+        }
     }
 }
