@@ -91,6 +91,8 @@ jobs:
         run: git branch -r --contains "$GITHUB_SHA" | grep -qE '^\s*origin/main$'
 
       - name: Test
+        env:
+          KAAL_SLOW_TESTS: 1
         run: |
           cargo test --all-features
           cargo test --no-default-features
