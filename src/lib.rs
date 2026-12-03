@@ -1,6 +1,6 @@
 //! # kaal
 //!
-//! A time library: UTC instants, signed spans, civil dates, fixed offsets,
+//! A time library: UTC instants, signed spans, intervals, civil dates, fixed offsets,
 //! RFC 3339, RFC 2822, a strftime subset and local time read from the system
 //! TZif database. No `unsafe`, no bundled time-zone data.
 //!
@@ -83,6 +83,25 @@
 //! zone, and a rounded wall time that falls in a DST gap or a repeated hour
 //! returns `None` rather than a guess.
 //!
+//! ## Intervals
+//!
+//! An [`Interval`] is a half-open range of instants, `start..end`: it contains
+//! its start and not its end, so consecutive intervals neither overlap nor
+//! leave gaps. It carries set operations (`contains`, `intersects`,
+//! `intersection`, `merge`, `convex_hull`) and two ways to walk it: `iter_by`
+//! yields instants at a step and `chunks` cuts it into consecutive pieces.
+//!
+//! ```
+//! use kaal::{Interval, Span, Timestamp};
+//!
+//! let start = Timestamp::parse_rfc3339("2024-01-01T00:00:00Z").unwrap();
+//! let day = Interval::from_start(start, Span::days(1)).unwrap();
+//! let first_half = Interval::from_start(start, Span::hours(12)).unwrap();
+//! assert!(day.contains_interval(first_half));
+//! assert_eq!(day.intersection(first_half), Some(first_half));
+//! assert_eq!(day.chunks(Span::hours(9)).count(), 3);
+//! ```
+//!
 //! ## Differences from chrono
 //!
 //! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
@@ -154,6 +173,7 @@ pub mod compat;
 mod date;
 mod error;
 mod format;
+pub mod interval;
 mod months;
 mod naive;
 mod offset;
@@ -170,6 +190,7 @@ mod zoned;
 
 pub use date::{Date, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError};
+pub use interval::Interval;
 pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;

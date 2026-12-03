@@ -3,7 +3,7 @@
 काल: a time library for Rust, built as a drop-in for the parts of chrono that
 most programs use, with a `no_std` mode for the rest.
 
-- `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
+- `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`, plus `Interval`
 - other calendar systems through `calendar`: Julian, Thai Buddhist, Minguo,
 Japanese eras, Bikram Sambat (BS 1975-2100, month names and Devanagari parsing),
 tabular Islamic with separate civil (`Islamic`) and astronomical
@@ -19,6 +19,8 @@ the day to the end of the target month as chrono does
 `duration_trunc`), measured from the Unix epoch, plus calendar-boundary
 rounding to a weekday or month start (the time of day is preserved), with
 zone-aware `_in_zone` variants that use TZ rules and refuse DST gaps and folds
+- half-open `Interval` ranges over instants: containment, intersection, merge,
+convex hull, shifting, stepping (`iter_by`) and fixed-size pieces (`chunks`)
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`
