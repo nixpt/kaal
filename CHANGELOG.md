@@ -13,3 +13,6 @@ file.
   and `NaiveDateTime`, and `SampleUniform` for all three, so
   `rng.random_range(low..=high)` works with exclusive and inclusive bounds.
   Empty and reversed ranges are rejected.
+- CI runs `cargo fmt --check`, a feature-combination matrix over `std`, `serde`
+  and `rand` (also on a bare-metal target where `std` is off), and the MSRV
+  build.

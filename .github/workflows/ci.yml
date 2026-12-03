@@ -15,15 +15,55 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
           targets: x86_64-unknown-none
+      - run: cargo fmt --check
       - run: cargo clippy --all-features --all-targets -- -D warnings
+      - run: cargo clippy --no-default-features --all-targets -- -D warnings
       - run: cargo test --all-features
       - run: cargo test --no-default-features
       - run: cargo doc --all-features --no-deps
       # no_std for real: a target with no std at all, with and without serde.
       - run: cargo build --no-default-features --target x86_64-unknown-none
       - run: cargo build --no-default-features --features serde --target x86_64-unknown-none
+  features:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features:
+          - ""
+          - std
+          - serde
+          - rand
+          - std,serde
+          - std,rand
+          - serde,rand
+          - std,serde,rand
+    env:
+      FEATURES: ${{ matrix.features }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none
+      - name: Test feature combination
+        run: |
+          if [ -n "$FEATURES" ]; then
+            cargo test --no-default-features --features "$FEATURES"
+          else
+            cargo test --no-default-features
+          fi
+      # A target with no std at all. Combinations that enable `std` cannot be
+      # built there, so they only run the host tests above.
+      - name: Build bare-metal feature combination
+        if: ${{ !contains(matrix.features, 'std') }}
+        run: |
+          if [ -n "$FEATURES" ]; then
+            cargo build --no-default-features --features "$FEATURES" --target x86_64-unknown-none
+          else
+            cargo build --no-default-features --target x86_64-unknown-none
+          fi
   msrv:
     runs-on: ubuntu-latest
     env:
