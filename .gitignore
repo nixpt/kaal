@@ -1,0 +1,9 @@
+target/
+Cargo.lock.bak
+.jagent/
+.dejavue/
+.claude/
+.mcp.json
+AGENTS.md
+CLAUDE.md
+STATE.md
