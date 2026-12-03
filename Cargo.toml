@@ -1,6 +1,6 @@
 [package]
 name = "kaal"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.74"
 description = "Std-only time library: UTC instants, spans, civil dates, fixed offsets, RFC 3339, strftime, local time from TZif."

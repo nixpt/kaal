@@ -127,6 +127,10 @@ impl NaiveDate {
     pub fn from_ymd(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("invalid or out-of-range date")
     }
+    /// Parses by a strptime-style format; see [`Date::parse_from_str`].
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<NaiveDate, ParseError> {
+        Date::parse_from_str(s, fmt).map(NaiveDate)
+    }
     /// The next day.
     pub fn succ_opt(&self) -> Option<NaiveDate> {
         self.0.checked_add_days(1).map(NaiveDate)
@@ -385,6 +389,25 @@ impl TimeZone for Local {
     }
     fn offsets_for_local(&self, local_secs: i64) -> (Option<Offset>, Option<Offset>) {
         crate::tz::local().offsets_for_local(local_secs)
+    }
+}
+
+/// A date and a time of day with no zone.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct NaiveDateTime(crate::NaiveDateTime);
+
+impl NaiveDateTime {
+    /// Parses by a strptime-style format; see [`crate::NaiveDateTime::parse_from_str`].
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<NaiveDateTime, ParseError> {
+        crate::NaiveDateTime::parse_from_str(s, fmt).map(NaiveDateTime)
+    }
+    /// The date part.
+    pub fn date(&self) -> NaiveDate {
+        NaiveDate(self.0.date())
+    }
+    /// Reads this date and time as UTC.
+    pub fn and_utc(&self) -> DateTime<Utc> {
+        DateTime::from_parts(self.0.and_utc(), Utc)
     }
 }
 

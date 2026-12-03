@@ -1,6 +1,6 @@
 use core::fmt;
 
-/// An RFC 3339 / date string failed to parse.
+/// A date, time or RFC 3339 string failed to parse.
 ///
 /// The messages match the ones chrono produces for the same inputs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,6 +12,10 @@ pub(crate) enum ParseErrorKind {
     Invalid,
     TooShort,
     TooLong,
+    Impossible,
+    NotEnough,
+    BadFormat,
+    Unsupported,
 }
 
 impl ParseError {
@@ -19,6 +23,17 @@ impl ParseError {
     pub(crate) const INVALID: ParseError = ParseError(ParseErrorKind::Invalid);
     pub(crate) const TOO_SHORT: ParseError = ParseError(ParseErrorKind::TooShort);
     pub(crate) const TOO_LONG: ParseError = ParseError(ParseErrorKind::TooLong);
+    pub(crate) const IMPOSSIBLE: ParseError = ParseError(ParseErrorKind::Impossible);
+    pub(crate) const NOT_ENOUGH: ParseError = ParseError(ParseErrorKind::NotEnough);
+    pub(crate) const BAD_FORMAT: ParseError = ParseError(ParseErrorKind::BadFormat);
+    pub(crate) const UNSUPPORTED: ParseError = ParseError(ParseErrorKind::Unsupported);
+
+    /// Whether the error is a format specifier that kaal's parser does not
+    /// support (chrono would accept some of these). Every other error carries
+    /// the same message chrono gives.
+    pub fn is_unsupported_specifier(&self) -> bool {
+        self.0 == ParseErrorKind::Unsupported
+    }
 }
 
 impl fmt::Display for ParseError {
@@ -28,6 +43,10 @@ impl fmt::Display for ParseError {
             ParseErrorKind::Invalid => "input contains invalid characters",
             ParseErrorKind::TooShort => "premature end of input",
             ParseErrorKind::TooLong => "trailing input",
+            ParseErrorKind::Impossible => "no possible date and time matching input",
+            ParseErrorKind::NotEnough => "input is not enough for unique date and time",
+            ParseErrorKind::BadFormat => "bad or unsupported format string",
+            ParseErrorKind::Unsupported => "format specifier not supported by kaal's parser",
         })
     }
 }
