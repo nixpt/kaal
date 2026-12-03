@@ -6,11 +6,14 @@ chrono that most programs use.
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
+- month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
+the day to the end of the target month as chrono does
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`
 - `kaal::compat`: chrono-shaped names (`Utc`, `DateTime`, `Duration`,
-  `SecondsFormat`, `NaiveDate`, `Local`) so a migration mostly changes a `use` line
+  `SecondsFormat`, `NaiveDate`, `Months`, `Local`) so a migration mostly changes a
+  `use` line
 
 No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
 

@@ -116,6 +116,21 @@ impl Timestamp {
     pub fn checked_sub(self, span: Span) -> Option<Timestamp> {
         Timestamp::from_total_nanos(self.total_nanos() - span.total_nanos())
     }
+
+    /// Adds whole calendar months to the UTC date, keeping the time of day and
+    /// clamping the day to the last of the target month; `None` out of range.
+    pub fn checked_add_months(self, months: i64) -> Option<Timestamp> {
+        self.to_zoned(Offset::UTC)
+            .checked_add_months(months)
+            .map(|z| z.timestamp())
+    }
+    /// Subtracts whole calendar months from the UTC date with the same clamping;
+    /// `None` out of range.
+    pub fn checked_sub_months(self, months: i64) -> Option<Timestamp> {
+        self.to_zoned(Offset::UTC)
+            .checked_sub_months(months)
+            .map(|z| z.timestamp())
+    }
     /// `self - earlier` as a signed span.
     pub fn signed_duration_since(self, earlier: Timestamp) -> Span {
         Span::from_total_nanos(self.total_nanos() - earlier.total_nanos())
@@ -240,6 +255,19 @@ mod tests {
         assert_eq!((b.as_secs(), b.subsec_nanos()), (101, 250_000_000));
         assert_eq!(b - a, Span::milliseconds(750));
         assert!(Timestamp::MAX.checked_add(Span::nanoseconds(1)).is_none());
+    }
+
+    #[test]
+    fn months_in_utc() {
+        let t = Timestamp::parse_rfc3339("2020-01-31T00:00:00Z").unwrap();
+        assert_eq!(
+            t.checked_add_months(1).unwrap().to_string(),
+            "2020-02-29T00:00:00Z"
+        );
+        assert_eq!(
+            t.checked_sub_months(13).unwrap().to_string(),
+            "2018-12-31T00:00:00Z"
+        );
     }
 
     #[test]
