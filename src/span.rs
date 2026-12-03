@@ -170,6 +170,33 @@ impl Span {
         Span::from_total_nanos(self.nanos - rhs.nanos)
     }
 
+    /// Rounds to the nearest multiple of `unit`, halves away from zero.
+    ///
+    /// `None` when `unit` is zero or the rounded value does not fit a span. A
+    /// negative unit is used as its magnitude, so the result is a multiple of
+    /// it either way.
+    pub fn duration_round(self, unit: Span) -> Option<Span> {
+        let unit = unit.nanos.abs();
+        if unit == 0 {
+            return None;
+        }
+        let quotient = self.nanos / unit;
+        let remainder = self.nanos % unit;
+        let rounded = quotient.abs() * unit + if remainder.abs() * 2 >= unit { unit } else { 0 };
+        Span::from_total_nanos(if self.nanos < 0 { -rounded } else { rounded })
+    }
+
+    /// Truncates to a multiple of `unit`, toward zero.
+    ///
+    /// `None` when `unit` is zero. A negative unit is used as its magnitude.
+    pub fn duration_trunc(self, unit: Span) -> Option<Span> {
+        let unit = unit.nanos.abs();
+        if unit == 0 {
+            return None;
+        }
+        Span::from_total_nanos(self.nanos / unit * unit)
+    }
+
     /// Converts from [`std::time::Duration`]; fails above [`Span::MAX`].
     pub fn from_std(d: std::time::Duration) -> Result<Span, OutOfRangeError> {
         Span::from_total_nanos(d.as_nanos() as i128).ok_or(OutOfRangeError(()))
@@ -316,6 +343,77 @@ mod tests {
         assert_eq!(Span::from_std(d).unwrap().to_std().unwrap(), d);
         assert!(Span::seconds(-1).to_std().is_err());
         assert!(Span::from_std(std::time::Duration::MAX).is_err());
+    }
+
+    #[test]
+    fn rounding_and_truncation() {
+        let sec = Span::seconds(1);
+        assert_eq!(
+            Span::milliseconds(1500).duration_round(sec),
+            Some(Span::seconds(2))
+        );
+        assert_eq!(
+            Span::milliseconds(2500).duration_round(sec),
+            Some(Span::seconds(3))
+        );
+        assert_eq!(
+            Span::milliseconds(-1500).duration_round(sec),
+            Some(Span::seconds(-2))
+        );
+        assert_eq!(
+            Span::milliseconds(-2500).duration_round(sec),
+            Some(Span::seconds(-3))
+        );
+        assert_eq!(
+            Span::milliseconds(1499).duration_round(sec),
+            Some(Span::seconds(1))
+        );
+        assert_eq!(
+            Span::milliseconds(-1499).duration_round(sec),
+            Some(Span::seconds(-1))
+        );
+        assert_eq!(
+            Span::seconds(90).duration_round(Span::minutes(1)),
+            Some(Span::minutes(2))
+        );
+        assert_eq!(
+            Span::milliseconds(1500).duration_trunc(sec),
+            Some(Span::seconds(1))
+        );
+        assert_eq!(
+            Span::milliseconds(-1500).duration_trunc(sec),
+            Some(Span::seconds(-1))
+        );
+        assert_eq!(
+            Span::seconds(90).duration_trunc(Span::minutes(1)),
+            Some(Span::minutes(1))
+        );
+        assert_eq!(
+            Span::seconds(-90).duration_trunc(Span::minutes(1)),
+            Some(Span::minutes(-1))
+        );
+        assert_eq!(
+            Span::milliseconds(500).duration_round(sec),
+            Some(Span::seconds(1))
+        );
+        assert_eq!(
+            Span::milliseconds(-500).duration_round(sec),
+            Some(Span::seconds(-1))
+        );
+        assert_eq!(Span::seconds(1).duration_round(Span::ZERO), None);
+        assert_eq!(Span::seconds(1).duration_trunc(Span::ZERO), None);
+        assert_eq!(
+            Span::milliseconds(1500).duration_round(Span::seconds(-1)),
+            Some(Span::seconds(2))
+        );
+        // `MAX` is 7 ns past a multiple of 9, so rounding up leaves the range
+        // while truncating stays inside it.
+        assert_eq!(Span::MAX.duration_round(Span::nanoseconds(9)), None);
+        let truncated = Span::MAX.duration_trunc(Span::nanoseconds(9)).unwrap();
+        assert_eq!(
+            Span::MAX.checked_sub(truncated).unwrap().num_nanoseconds(),
+            Some(7)
+        );
     }
 
     #[test]
