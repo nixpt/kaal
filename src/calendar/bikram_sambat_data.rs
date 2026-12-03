@@ -149,11 +149,11 @@ pub(crate) static MONTH_DAYS: [[u8; 12]; 126] = [
 
 /// Days in BS `year`, or `None` outside the table.
 pub(crate) fn year_len(year: i32) -> Option<i32> {
-    let row = MONTH_DAYS.get(usize::try_from(year - FIRST_YEAR).ok()?)?;
+    let row = MONTH_DAYS.get(usize::try_from(year.checked_sub(FIRST_YEAR)?).ok()?)?;
     Some(row.iter().map(|&d| d as i32).sum())
 }
 
 /// Month lengths for BS `year`, or `None` outside the table.
 pub(crate) fn month_days(year: i32) -> Option<&'static [u8; 12]> {
-    MONTH_DAYS.get(usize::try_from(year - FIRST_YEAR).ok()?)
+    MONTH_DAYS.get(usize::try_from(year.checked_sub(FIRST_YEAR)?).ok()?)
 }

@@ -655,9 +655,10 @@ fn islamic_days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
-/// Julian day number of 1 Farvardin 1 AP: 19 March 622 Julian, 22 March 622
-/// Gregorian.
-const PERSIAN_EPOCH_JDN: i64 = 1_948_321;
+/// Julian day number of 1 Farvardin 1 AP in this rule: 21 March 622 (proleptic
+/// Gregorian). With this epoch the 33-year rule reproduces the official new-year
+/// day (1 Farvardin) for 1395 to 1404 (2016 to 2025).
+const PERSIAN_EPOCH_JDN: i64 = 1_948_320;
 
 /// Leap years in the 33-year arithmetic cycle, by year modulo 33.
 const PERSIAN_LEAP_RESIDUES: [i64; 8] = [1, 5, 9, 13, 17, 22, 26, 30];
@@ -670,11 +671,11 @@ const PERSIAN_LEAP_RESIDUES: [i64; 8] = [1, 5, 9, 13, 17, 22, 26, 30];
 /// Esfand 29, or 30 in a leap year. Leap years are the years whose remainder
 /// modulo 33 is 1, 5, 9, 13, 17, 22, 26 or 30.
 ///
-/// This is the arithmetic rule, not the observational calendar that Iran
-/// publishes: it can be a day away from the official Nowruz, and is here for
-/// exact, self-contained arithmetic rather than official-date reproduction. In
-/// this rule 1 Farvardin 1403 is 2024-03-21, while the official Nowruz was
-/// 2024-03-20.
+/// This is the arithmetic rule, not the astronomical calendar that Iran
+/// publishes. It gives the official 1 Farvardin for the years checked (1395 to
+/// 1404, 2016 to 2025; 1 Farvardin 1403 is 2024-03-20), but an arithmetic rule
+/// can differ from the astronomical one by a day in some years far from the
+/// present.
 ///
 /// `1403-01-01` is the first day of the year 1403.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -1358,26 +1359,43 @@ mod tests {
     }
 
     #[test]
+    fn bikram_sambat_extreme_years_are_none() {
+        // `year - FIRST_YEAR` overflowed (a panic in debug builds) below about i32::MIN + 1975.
+        for year in [i32::MIN, i32::MIN + 1, i32::MIN + 1974, i32::MAX] {
+            assert!(BikramSambat::from_ymd(year, 1, 1).is_none(), "{year}");
+        }
+    }
+
+    #[test]
     fn persian_arithmetic() {
-        // The 33-year rule's epoch is 1 Farvardin 1 = 622-03-22 Gregorian.
+        // The 33-year rule's epoch is 1 Farvardin 1 = 622-03-21 Gregorian.
         assert_eq!(
             Persian::from_ymd(1, 1, 1).unwrap().to_gregorian(),
-            Some(date(622, 3, 22))
+            Some(date(622, 3, 21))
         );
-        // In this rule 1403 starts a day after the official Nowruz of 2024, and
-        // 1402 starts after the 2023 Nowruz.
-        assert_eq!(
-            Persian::from_ymd(1403, 1, 1).unwrap().to_gregorian(),
-            Some(date(2024, 3, 21))
-        );
-        assert_eq!(
-            Persian::from_ymd(1402, 1, 1).unwrap().to_gregorian(),
-            Some(date(2023, 3, 22))
-        );
-        assert_eq!(
-            Persian::from_gregorian(date(2024, 3, 21)),
-            Persian::from_ymd(1403, 1, 1)
-        );
+        // The official 1 Farvardin (Nowruz) for 1395 to 1404.
+        for (year, gregorian) in [
+            (1395, date(2016, 3, 20)),
+            (1396, date(2017, 3, 21)),
+            (1397, date(2018, 3, 21)),
+            (1398, date(2019, 3, 21)),
+            (1399, date(2020, 3, 20)),
+            (1400, date(2021, 3, 21)),
+            (1401, date(2022, 3, 21)),
+            (1402, date(2023, 3, 21)),
+            (1403, date(2024, 3, 20)),
+            (1404, date(2025, 3, 21)),
+        ] {
+            assert_eq!(
+                Persian::from_ymd(year, 1, 1).unwrap().to_gregorian(),
+                Some(gregorian),
+                "1 Farvardin {year}"
+            );
+            assert_eq!(
+                Persian::from_gregorian(gregorian),
+                Persian::from_ymd(year, 1, 1)
+            );
+        }
         // 1403 is a leap year in the cycle; 1402 is not.
         assert!(Persian::from_ymd(1403, 12, 30).is_some());
         assert!(Persian::from_ymd(1402, 12, 30).is_none());
@@ -1385,7 +1403,7 @@ mod tests {
         assert!(Persian::from_ymd(1403, 7, 31).is_none());
         assert!(Persian::from_ymd(0, 1, 1).is_none());
         assert!(Persian::from_ymd(1403, 13, 1).is_none());
-        assert!(Persian::from_gregorian(date(622, 3, 21)).is_none());
+        assert!(Persian::from_gregorian(date(622, 3, 20)).is_none());
         assert_eq!(
             Persian::from_ymd(1403, 1, 1).unwrap().to_string(),
             "1403-01-01"
@@ -1410,7 +1428,7 @@ mod tests {
             .days_since_epoch();
         assert_eq!(
             Date::from_days_since_epoch(start).unwrap(),
-            date(622, 3, 22)
+            date(622, 3, 21)
         );
         // The 33-year cycle is 12053 days, and year 33 is common.
         assert_eq!(
