@@ -1,7 +1,8 @@
 //! The Chinese lunisolar calendar.
 //!
 //! Months start on the day of the astronomical new moon in China Standard
-//! Time, and the year starts at the second new moon after the winter solstice.
+//! Time, and the year starts at the second new moon after the winter solstice
+//! (the third when a leap 11th or 12th month falls between them, as in 2033).
 //! A year has 12 or 13 months; the extra month is a leap month that carries the
 //! number of the month it follows, so `Chinese::from_ymd_leap(2025, 6, 1)` is
 //! the leap sixth month of 2025, not the sixth month.
