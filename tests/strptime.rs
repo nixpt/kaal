@@ -11,14 +11,14 @@ const PIECES: &[&str] = &[
     "%Y", "%y", "%m", "%d", "%e", "%H", "%k", "%I", "%l", "%M", "%S", "%f", "%.f", "%.3f", "%.6f",
     "%.9f", "%3f", "%6f", "%9f", "%b", "%h", "%B", "%a", "%A", "%j", "%p", "%P", "%z", "%:z",
     "%::z", "%:::z", "%Z", "%n", "%t", "%%", "%D", "%F", "%R", "%T", "%X", "%c", "%x", "%r", "%v",
-    "%s", "%-d", "%_H", "%0e", "%-m", "%0j", "%-I", "%_S", "-", "/", ":", " ", "T", "  ", "x", ".",
-    ",",
+    "%s", "%G", "%g", "%V", "%u", "%w", "%-d", "%_H", "%0e", "%-m", "%0j", "%-I", "%_S", "-", "/",
+    ":", " ", "T", "  ", "x", ".", ",",
 ];
 
 /// Specifiers that must error in chrono's tokenizer, or that kaal does not support.
 const ODD: &[&str] = &[
-    "%Q", "%", "%:", "%.", "%3", "%-a", "%-F", "%_z", "%#m", "%#z", "%C", "%U", "%W", "%V", "%G",
-    "%g", "%q", "%u", "%w", "%+", "%-C", "%0s", "%-s", "%_s", "%%%", "%.5f", "%.f3",
+    "%Q", "%", "%:", "%.", "%3", "%-a", "%-F", "%_z", "%#m", "%#z", "%C", "%U", "%W", "%q", "%+",
+    "%-C", "%0s", "%-s", "%_s", "%%%", "%.5f", "%.f3",
 ];
 
 const MONTHS: [&str; 12] = [
@@ -496,7 +496,7 @@ fn parse_from_str_fixed_vectors() {
 
 #[test]
 fn unsupported_specifiers_are_reported_as_such() {
-    for f in ["%U", "%C", "%+", "%G", "%q", "%w"] {
+    for f in ["%U", "%C", "%+", "%q"] {
         let e = k::NaiveDateTime::parse_from_str("1", f).unwrap_err();
         assert!(e.is_unsupported_specifier(), "{f}: {e}");
     }

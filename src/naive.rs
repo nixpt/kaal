@@ -57,6 +57,54 @@ impl NaiveDateTime {
         Timestamp::new(secs, t.nanosecond()).unwrap_or(Timestamp::MAX)
     }
 
+    /// Adds `span` to the civil value, read as UTC; `None` when the result
+    /// leaves the supported range.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let dt = NaiveDateTime::new(
+    ///     Date::from_ymd(2024, 12, 31).unwrap(),
+    ///     Time::from_hms_nano(23, 0, 0, 0).unwrap(),
+    /// );
+    /// let expected = NaiveDateTime::new(
+    ///     Date::from_ymd(2025, 1, 1).unwrap(),
+    ///     Time::from_hms_nano(1, 0, 0, 0).unwrap(),
+    /// );
+    /// assert_eq!(dt.checked_add(Span::hours(2)), Some(expected));
+    /// ```
+    pub fn checked_add(self, span: Span) -> Option<NaiveDateTime> {
+        Some(self.and_utc().checked_add(span)?.to_naive_utc())
+    }
+
+    /// Subtracts `span` from the civil value, read as UTC; `None` when the
+    /// result leaves the supported range.
+    pub fn checked_sub(self, span: Span) -> Option<NaiveDateTime> {
+        Some(self.and_utc().checked_sub(span)?.to_naive_utc())
+    }
+
+    /// The signed length from `other` to `self`, reading both as UTC.
+    ///
+    /// The result is a fixed length, so it has no daylight-saving adjustment.
+    ///
+    /// ```
+    /// use kaal::{Date, NaiveDateTime, Span, Time};
+    ///
+    /// let a = NaiveDateTime::new(
+    ///     Date::from_ymd(2024, 3, 1).unwrap(),
+    ///     Time::from_hms_nano(0, 0, 0, 0).unwrap(),
+    /// );
+    /// let b = NaiveDateTime::new(
+    ///     Date::from_ymd(2024, 2, 29).unwrap(),
+    ///     Time::from_hms_nano(12, 0, 0, 0).unwrap(),
+    /// );
+    /// assert_eq!(a.signed_duration_since(b), Span::hours(12));
+    /// assert_eq!(b.signed_duration_since(a), Span::hours(-12));
+    /// ```
+    pub fn signed_duration_since(self, other: NaiveDateTime) -> Span {
+        self.and_utc().signed_duration_since(other.and_utc())
+    }
+
     /// Rounds this date and time, read as UTC, to the nearest multiple of
     /// `unit` counted from the Unix epoch, halves away from zero; `None` for a
     /// zero unit or a result outside the supported range.
@@ -176,6 +224,32 @@ impl NaiveDateTime {
     }
 }
 
+impl core::ops::Add<Span> for NaiveDateTime {
+    type Output = NaiveDateTime;
+    /// Adds a span, read as UTC; panics when the result is out of range.
+    fn add(self, rhs: Span) -> NaiveDateTime {
+        self.checked_add(rhs)
+            .expect("`NaiveDateTime + Span` overflowed")
+    }
+}
+
+impl core::ops::Sub<Span> for NaiveDateTime {
+    type Output = NaiveDateTime;
+    /// Subtracts a span, read as UTC; panics when the result is out of range.
+    fn sub(self, rhs: Span) -> NaiveDateTime {
+        self.checked_sub(rhs)
+            .expect("`NaiveDateTime - Span` overflowed")
+    }
+}
+
+impl core::ops::Sub<NaiveDateTime> for NaiveDateTime {
+    type Output = Span;
+    /// The signed length from `rhs` to `self`, reading both as UTC.
+    fn sub(self, rhs: NaiveDateTime) -> Span {
+        self.signed_duration_since(rhs)
+    }
+}
+
 impl Date {
     /// Parses a date from `s` by a strptime-style `fmt` with chrono's rules,
     /// errors included. Time fields in the format are parsed and ignored.
@@ -254,6 +328,41 @@ mod tests {
                 assert_eq!(r.time(), time);
             }
         }
+    }
+
+    #[test]
+    fn span_arithmetic_and_differences() {
+        let a = NaiveDateTime::new(
+            Date::from_ymd(2024, 3, 1).unwrap(),
+            Time::from_hms_nano(0, 0, 0, 0).unwrap(),
+        );
+        let b = NaiveDateTime::new(
+            Date::from_ymd(2024, 2, 29).unwrap(),
+            Time::from_hms_nano(12, 0, 0, 0).unwrap(),
+        );
+        assert_eq!(a.checked_sub(Span::hours(12)), Some(b));
+        assert_eq!(a - b, Span::hours(12));
+        assert_eq!(b - a, Span::hours(-12));
+        assert_eq!(a + Span::days(1) - Span::days(1), a);
+        assert_eq!(
+            a.checked_add(Span::nanoseconds(1))
+                .unwrap()
+                .time()
+                .nanosecond(),
+            1
+        );
+        assert_eq!(
+            Timestamp::MAX
+                .to_naive_utc()
+                .checked_add(Span::nanoseconds(1)),
+            None
+        );
+        assert_eq!(
+            Timestamp::MIN
+                .to_naive_utc()
+                .checked_sub(Span::nanoseconds(1)),
+            None
+        );
     }
 
     #[test]

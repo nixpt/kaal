@@ -152,26 +152,71 @@ impl Date {
         civil::is_leap(self.year as i64)
     }
 
-    /// ISO 8601 week-based year and week number (1 to 53).
-    pub(crate) fn iso_week(self) -> (i32, u32) {
-        let y = self.year as i64;
+    /// The ISO 8601 week-based year and week number.
+    ///
+    /// At the start or end of a year, the ISO year can differ from the
+    /// calendar year: 2023-01-01 is in ISO week 2022-W52. At the end of the
+    /// supported range the ISO year can fall one outside it: +262142-12-31 is
+    /// in ISO week +262143-W01. [`IsoWeek::weekday`] still maps every such
+    /// week back to its dates inside the range.
+    ///
+    /// ```
+    /// use kaal::{Date, IsoWeek, Weekday};
+    ///
+    /// let date = Date::from_ymd(2023, 1, 1).unwrap();
+    /// assert_eq!(date.iso_week(), IsoWeek::new(2022, 52).unwrap());
+    /// assert_eq!(date.iso_week().weekday(date.weekday()), Some(date));
+    /// assert_eq!(Date::from_iso_week_date(2022, 52, Weekday::Sun), Some(date));
+    /// ```
+    pub fn iso_week(self) -> IsoWeek {
         let wd = self.weekday().number_from_monday() as i64;
         let week = (self.ordinal() as i64 - wd + 10) / 7;
-        let weeks_in = |y: i64| {
-            let jan1 = Weekday::from_monday0(civil::days_from_civil(y, 1, 1) + 3);
-            if jan1 == Weekday::Thu || (civil::is_leap(y) && jan1 == Weekday::Wed) {
-                53
-            } else {
-                52
-            }
-        };
         if week < 1 {
-            (self.year - 1, weeks_in(y - 1) as u32)
-        } else if week > weeks_in(y) {
-            (self.year + 1, 1)
+            IsoWeek {
+                year: self.year - 1,
+                week: iso_weeks_in_year(self.year as i64 - 1),
+            }
+        } else if week > iso_weeks_in_year(self.year as i64) as i64 {
+            IsoWeek {
+                year: self.year + 1,
+                week: 1,
+            }
         } else {
-            (self.year, week as u32)
+            IsoWeek {
+                year: self.year,
+                week: week as u32,
+            }
         }
+    }
+
+    /// The date in an ISO 8601 week-year at a weekday; `None` for week 0, a
+    /// week the year does not have, or a day outside the supported range.
+    ///
+    /// The range is checked on the resulting day, not on the week's Monday, so
+    /// every date inside the range has a week date that maps back to it,
+    /// including the first and last days of the range.
+    ///
+    /// ```
+    /// use kaal::{Date, Weekday};
+    ///
+    /// assert_eq!(
+    ///     Date::from_iso_week_date(2024, 1, Weekday::Mon),
+    ///     Date::from_ymd(2024, 1, 1)
+    /// );
+    /// assert_eq!(
+    ///     Date::from_iso_week_date(2020, 53, Weekday::Thu),
+    ///     Date::from_ymd(2020, 12, 31)
+    /// );
+    /// assert_eq!(Date::from_iso_week_date(2021, 53, Weekday::Mon), None);
+    /// ```
+    pub fn from_iso_week_date(year: i32, week: u32, weekday: Weekday) -> Option<Date> {
+        let year = year as i64;
+        if week == 0 || week > iso_weeks_in_year(year) {
+            return None;
+        }
+        Date::from_days_since_epoch(
+            iso_week1_monday(year) + (week as i64 - 1) * 7 + weekday.num_days_from_monday() as i64,
+        )
     }
 
     /// Week of the year with weeks starting on Sunday (`%U`) or Monday (`%W`).
@@ -429,6 +474,77 @@ impl FromStr for Date {
     }
 }
 
+/// An ISO 8601 week-based year and week number.
+///
+/// Weeks start on Monday and week 1 is the week containing January 4. A date's
+/// ISO year can differ from its calendar year at a year boundary.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct IsoWeek {
+    year: i32,
+    week: u32,
+}
+
+/// Days since the epoch of the Monday that starts ISO week 1 of `year`.
+fn iso_week1_monday(year: i64) -> i64 {
+    let jan4 = civil::days_from_civil(year, 1, 4);
+    // 1970-01-01 was a Thursday, so `days + 3` counts days from a Monday.
+    jan4 - (jan4 + 3).rem_euclid(7)
+}
+
+/// 52 or 53: the number of ISO weeks in the week-year `year`.
+fn iso_weeks_in_year(year: i64) -> u32 {
+    ((iso_week1_monday(year + 1) - iso_week1_monday(year)) / 7) as u32
+}
+
+impl IsoWeek {
+    /// The ISO week `week` of `year`; `None` for week 0, a week the year does
+    /// not have, or a week with no day inside the supported range.
+    ///
+    /// A week at either end of the range can start before the first
+    /// supported date or end after the last one, so `year` may be one outside
+    /// the supported calendar years: +262143-W01 holds +262142-12-31.
+    ///
+    /// ```
+    /// use kaal::IsoWeek;
+    ///
+    /// assert_eq!(IsoWeek::new(2020, 53).unwrap().week(), 53);
+    /// assert!(IsoWeek::new(2021, 53).is_none());
+    /// assert!(IsoWeek::new(2024, 0).is_none());
+    /// ```
+    pub fn new(year: i32, week: u32) -> Option<IsoWeek> {
+        let year = year as i64;
+        if week == 0 || week > iso_weeks_in_year(year) {
+            return None;
+        }
+        let first = iso_week1_monday(year) + (week as i64 - 1) * 7;
+        let min = civil::days_from_civil(MIN_YEAR, 1, 1);
+        let max = civil::days_from_civil(MAX_YEAR, 12, 31);
+        if first + 6 < min || first > max {
+            return None;
+        }
+        Some(IsoWeek {
+            year: year as i32,
+            week,
+        })
+    }
+
+    /// The ISO week-based year.
+    pub fn year(self) -> i32 {
+        self.year
+    }
+
+    /// The week number, 1 to 53.
+    pub fn week(self) -> u32 {
+        self.week
+    }
+
+    /// The date at `weekday` in this ISO week; `None` when that day is outside
+    /// the supported range (possible in the first and last week of the range).
+    pub fn weekday(self, weekday: Weekday) -> Option<Date> {
+        Date::from_iso_week_date(self.year, self.week, weekday)
+    }
+}
+
 /// A time of day, nanosecond resolution, no leap seconds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Time {
@@ -452,6 +568,34 @@ impl Time {
             None
         }
     }
+    /// Builds a time from seconds since midnight and nanoseconds; `None` for
+    /// `secs` of 86,400 or more, or `nanos` of 10⁹ or more.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::from_num_seconds_from_midnight(45_296, 0).unwrap();
+    /// assert_eq!((t.hour(), t.minute(), t.second()), (12, 34, 56));
+    /// assert!(Time::from_num_seconds_from_midnight(86_400, 0).is_none());
+    /// ```
+    pub const fn from_num_seconds_from_midnight(secs: u32, nanos: u32) -> Option<Time> {
+        if secs < 86_400 && nanos < 1_000_000_000 {
+            Some(Time {
+                hour: (secs / 3600) as u8,
+                minute: (secs / 60 % 60) as u8,
+                second: (secs % 60) as u8,
+                nanos,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Builds a whole-second time; `None` for hour ≥ 24, minute or second ≥ 60.
+    pub fn from_hms(hour: u32, minute: u32, second: u32) -> Option<Time> {
+        Time::from_hms_nano(hour, minute, second, 0)
+    }
+
     pub(crate) fn from_secs_of_day(sod: u32, nanos: u32) -> Time {
         Time {
             hour: (sod / 3600) as u8,
@@ -479,6 +623,108 @@ impl Time {
     pub(crate) fn secs_of_day(self) -> u32 {
         self.hour as u32 * 3600 + self.minute as u32 * 60 + self.second as u32
     }
+
+    /// Whole seconds since midnight, 0 to 86,399; the fraction is excluded.
+    pub const fn num_seconds_from_midnight(self) -> u32 {
+        self.hour as u32 * 3600 + self.minute as u32 * 60 + self.second as u32
+    }
+
+    fn total_nanos(self) -> i128 {
+        self.num_seconds_from_midnight() as i128 * 1_000_000_000 + self.nanos as i128
+    }
+
+    fn shift(self, nanos: i128) -> (Time, i64) {
+        const NANOS_PER_DAY: i128 = 86_400 * 1_000_000_000;
+        let total = self.total_nanos() + nanos;
+        let days = total.div_euclid(NANOS_PER_DAY);
+        let rest = total.rem_euclid(NANOS_PER_DAY);
+        let secs = (rest / 1_000_000_000) as u32;
+        let nanos = (rest % 1_000_000_000) as u32;
+        (Time::from_secs_of_day(secs, nanos), days as i64)
+    }
+
+    /// Adds a span, wrapping around midnight; returns the time and the number of
+    /// whole days wrapped past.
+    ///
+    /// A time of day has no date, so a day is always 24 hours and no calendar
+    /// rule applies.
+    ///
+    /// ```
+    /// use kaal::{Span, Time};
+    ///
+    /// let late = Time::from_hms(23, 59, 59).unwrap();
+    /// let (wrapped, days) = late.overflowing_add(Span::seconds(2));
+    /// assert_eq!(wrapped, Time::from_hms(0, 0, 1).unwrap());
+    /// assert_eq!(days, 1);
+    /// ```
+    pub fn overflowing_add(self, span: Span) -> (Time, i64) {
+        self.shift(span.total_nanos())
+    }
+
+    /// Subtracts a span, wrapping around midnight; returns the time and the
+    /// number of whole days wrapped past (negative when wrapping backwards).
+    pub fn overflowing_sub(self, span: Span) -> (Time, i64) {
+        self.shift(-span.total_nanos())
+    }
+
+    /// Adds a span and wraps around midnight; whole days are discarded.
+    pub fn wrapping_add(self, span: Span) -> Time {
+        self.shift(span.total_nanos()).0
+    }
+
+    /// Subtracts a span and wraps around midnight; whole days are discarded.
+    pub fn wrapping_sub(self, span: Span) -> Time {
+        self.shift(-span.total_nanos()).0
+    }
+
+    /// The signed time-of-day distance from `other`, within ±24 hours.
+    pub fn signed_duration_since(self, other: Time) -> Span {
+        Span::from_total_nanos(self.total_nanos() - other.total_nanos())
+            .expect("time-of-day difference fits in a span")
+    }
+
+    /// Formats with strftime patterns. Date, zone and timestamp specifiers are
+    /// rejected.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::from_hms_nano(13, 4, 5, 123_000_000).unwrap();
+    /// assert_eq!(t.format("%H:%M:%S%.3f").unwrap(), "13:04:05.123");
+    /// assert!(t.format("%Y").is_err());
+    /// ```
+    pub fn format(self, pattern: &str) -> Result<String, crate::FormatError> {
+        let mut out = String::new();
+        crate::format::write(
+            &mut out,
+            &crate::format::Fields {
+                time: Some(self),
+                ..Default::default()
+            },
+            pattern,
+        )
+        .map_err(|_| crate::FormatError)?;
+        Ok(out)
+    }
+
+    /// Parses a time of day by a strptime-style `fmt` with chrono's rules.
+    ///
+    /// The format needs an hour and a minute; seconds and fractions are
+    /// optional. A leap second (`:60`) is an out-of-range error: a [`Time`]
+    /// holds no leap seconds, and unlike a date and time it has no next
+    /// minute that is the same instant.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::parse_from_str("1:04 PM", "%I:%M %p").unwrap();
+    /// assert_eq!(t, Time::from_hms(13, 4, 0).unwrap());
+    /// assert!(Time::parse_from_str("23:59:60", "%H:%M:%S").is_err());
+    /// assert!(Time::parse_from_str("12:00:60", "%H:%M:%S").is_err());
+    /// ```
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<Time, ParseError> {
+        crate::strptime::parse_time(s, fmt)
+    }
 }
 
 impl fmt::Display for Time {
@@ -488,9 +734,322 @@ impl fmt::Display for Time {
     }
 }
 
+impl FromStr for Time {
+    type Err = ParseError;
+
+    /// Parses `HH:MM:SS` with an optional fraction, the form [`Time`] prints.
+    /// A leap second (`:60`) is rejected, as by [`Time::parse_from_str`].
+    fn from_str(s: &str) -> Result<Time, ParseError> {
+        Time::parse_from_str(s, "%H:%M:%S%.f")
+    }
+}
+
+impl core::ops::Add<Span> for Time {
+    type Output = Time;
+    /// Adds elapsed time, wrapping around midnight and discarding whole days.
+    fn add(self, rhs: Span) -> Time {
+        self.wrapping_add(rhs)
+    }
+}
+impl core::ops::Sub<Span> for Time {
+    type Output = Time;
+    /// Subtracts elapsed time, wrapping around midnight and discarding whole days.
+    fn sub(self, rhs: Span) -> Time {
+        self.wrapping_sub(rhs)
+    }
+}
+impl core::ops::AddAssign<Span> for Time {
+    fn add_assign(&mut self, rhs: Span) {
+        *self = *self + rhs;
+    }
+}
+impl core::ops::SubAssign<Span> for Time {
+    fn sub_assign(&mut self, rhs: Span) {
+        *self = *self - rhs;
+    }
+}
+impl core::ops::Sub<Time> for Time {
+    type Output = Span;
+    /// The signed time-of-day distance from `rhs` to `self`.
+    fn sub(self, rhs: Time) -> Span {
+        self.signed_duration_since(rhs)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_seconds_of_day_and_formatting() {
+        let t = Time::from_num_seconds_from_midnight(45_296, 123_000_000).unwrap();
+        assert_eq!(t, Time::from_hms_nano(12, 34, 56, 123_000_000).unwrap());
+        assert_eq!(t.num_seconds_from_midnight(), 45_296);
+        assert_eq!(t.format("%H:%M:%S%.3f").unwrap(), "12:34:56.123");
+        assert_eq!(t.format("%I:%M %p").unwrap(), "12:34 PM");
+        assert_eq!(t.format("%-H:%-M").unwrap(), "12:34");
+        assert!(t.format("%Y").is_err());
+        assert!(Time::from_num_seconds_from_midnight(86_400, 0).is_none());
+        assert!(Time::from_num_seconds_from_midnight(0, 1_000_000_000).is_none());
+    }
+
+    #[test]
+    fn time_parsing_and_from_str() {
+        let t = Time::from_hms_nano(13, 4, 5, 123_456_789).unwrap();
+        assert_eq!(t.to_string(), "13:04:05.123456789");
+        assert_eq!("13:04:05.123456789".parse::<Time>().unwrap(), t);
+        assert_eq!(
+            "13:04:05".parse::<Time>().unwrap(),
+            Time::from_hms(13, 4, 5).unwrap()
+        );
+        assert_eq!(
+            Time::parse_from_str("1:04 PM", "%I:%M %p").unwrap(),
+            Time::from_hms(13, 4, 0).unwrap()
+        );
+        assert!("25:00:00".parse::<Time>().is_err());
+        assert!("12:60:00".parse::<Time>().is_err());
+        assert!("12:00:61".parse::<Time>().is_err());
+        assert!("".parse::<Time>().is_err());
+        assert!("12:00:00 ".parse::<Time>().is_err());
+        assert!("12:00:00x".parse::<Time>().is_err());
+        assert!(Time::parse_from_str("13:04", "%H:%M:%S").is_err());
+    }
+
+    #[test]
+    fn time_rejects_leap_seconds() {
+        for bad in [
+            "00:00:60",
+            "12:00:60",
+            "12:59:60",
+            "12:00:60.25",
+            "23:58:60",
+            "23:59:60",
+            "23:59:60.5",
+            "23:59:60.999999999",
+        ] {
+            assert_eq!(bad.parse::<Time>(), Err(ParseError::OUT_OF_RANGE), "{bad}");
+            assert_eq!(
+                Time::parse_from_str(bad, "%H:%M:%S%.f"),
+                Err(ParseError::OUT_OF_RANGE),
+                "{bad}"
+            );
+        }
+        for bad in ["11:59:60 PM", "11:58:60 PM", "12:00:60 AM"] {
+            assert_eq!(
+                Time::parse_from_str(bad, "%I:%M:%S %p"),
+                Err(ParseError::OUT_OF_RANGE),
+                "{bad}"
+            );
+        }
+        // The last real second still parses.
+        assert_eq!(
+            "23:59:59.999999999".parse::<Time>().unwrap(),
+            Time::from_hms_nano(23, 59, 59, 999_999_999).unwrap()
+        );
+    }
+
+    #[test]
+    fn time_arithmetic_wraps_within_the_day() {
+        let late = Time::from_hms_nano(23, 59, 59, 500_000_000).unwrap();
+        assert_eq!(
+            late.overflowing_add(Span::milliseconds(500)),
+            (Time::from_hms(0, 0, 0).unwrap(), 1)
+        );
+        assert_eq!(
+            Time::from_hms(0, 0, 0)
+                .unwrap()
+                .overflowing_sub(Span::milliseconds(1)),
+            (Time::from_hms_nano(23, 59, 59, 999_000_000).unwrap(), -1)
+        );
+        assert_eq!(
+            late.wrapping_add(Span::hours(2)),
+            Time::from_hms_nano(1, 59, 59, 500_000_000).unwrap()
+        );
+        assert_eq!(
+            late + Span::seconds(1),
+            Time::from_hms_nano(0, 0, 0, 500_000_000).unwrap()
+        );
+        assert_eq!(
+            Time::from_hms(0, 0, 0).unwrap() - Span::seconds(1),
+            Time::from_hms(23, 59, 59).unwrap()
+        );
+        assert_eq!(late.overflowing_add(Span::hours(48)).1, 2);
+        assert_eq!(late.wrapping_add(Span::hours(-24 * 3)), late);
+
+        let mut assigned = Time::from_hms(12, 0, 0).unwrap();
+        assigned += Span::hours(13);
+        assigned -= Span::minutes(1);
+        assert_eq!(assigned, Time::from_hms(0, 59, 0).unwrap());
+
+        let a = Time::from_hms(13, 0, 0).unwrap();
+        let b = Time::from_hms(11, 30, 0).unwrap();
+        assert_eq!(a - b, Span::hours(1) + Span::minutes(30));
+        assert_eq!(b - a, Span::hours(-1) - Span::minutes(30));
+        assert_eq!(a.signed_duration_since(a), Span::ZERO);
+    }
+
+    #[test]
+    fn iso_week_round_trips() {
+        for (calendar, iso_year, iso_week) in [
+            ((2023, 1, 1), 2022, 52),
+            ((2024, 1, 1), 2024, 1),
+            ((2020, 12, 31), 2020, 53),
+            ((2021, 1, 1), 2020, 53),
+            ((2024, 12, 30), 2025, 1),
+        ] {
+            let date = Date::from_ymd(calendar.0, calendar.1, calendar.2).unwrap();
+            let week = date.iso_week();
+            assert_eq!((week.year(), week.week()), (iso_year, iso_week), "{date}");
+            assert_eq!(week.weekday(date.weekday()), Some(date));
+            assert_eq!(
+                Date::from_iso_week_date(iso_year, iso_week, date.weekday()),
+                Some(date)
+            );
+        }
+
+        assert_eq!(IsoWeek::new(2020, 53).unwrap().year(), 2020);
+        assert_eq!(IsoWeek::new(2021, 53), None);
+        assert_eq!(IsoWeek::new(2024, 0), None);
+        assert_eq!(Date::from_iso_week_date(2024, 0, Weekday::Mon), None);
+        assert_eq!(Date::from_iso_week_date(2024, 53, Weekday::Mon), None);
+    }
+
+    #[test]
+    fn iso_week_round_trips_at_the_range_edges() {
+        let first = Date::from_ymd(-262_143, 1, 1).unwrap();
+        let last = Date::from_ymd(262_142, 12, 31).unwrap();
+
+        // The Monday of the first date's week is before the range, but the
+        // week itself exists and holds the first date.
+        let week = first.iso_week();
+        assert_eq!((week.year(), week.week()), (-262_143, 1));
+        assert_eq!(week.weekday(first.weekday()), Some(first));
+        assert_eq!(week.weekday(Weekday::Mon), None);
+        assert_eq!(IsoWeek::new(-262_143, 1), Some(week));
+        // Every date in the first and last few years round-trips.
+        for start in [first, Date::from_ymd(262_139, 1, 1).unwrap()] {
+            let mut date = start;
+            for _ in 0..4 * 366 {
+                let week = date.iso_week();
+                assert_eq!(week.weekday(date.weekday()), Some(date), "{date}");
+                assert_eq!(
+                    Date::from_iso_week_date(week.year(), week.week(), date.weekday()),
+                    Some(date),
+                    "{date}"
+                );
+                match date.checked_add_days(1) {
+                    Some(next) => date = next,
+                    None => break,
+                }
+            }
+        }
+
+        // The last date is in a week-year past the last calendar year.
+        let week = last.iso_week();
+        assert_eq!((week.year(), week.week()), (262_143, 1));
+        assert_eq!(week.weekday(last.weekday()), Some(last));
+        assert_eq!(IsoWeek::new(262_143, 1), Some(week));
+        assert_eq!(last.checked_add_days(1), None);
+
+        // Week dates whose day is outside the range are errors.
+        assert_eq!(Date::from_iso_week_date(262_143, 1, Weekday::Tue), None);
+        assert_eq!(Date::from_iso_week_date(262_144, 1, Weekday::Mon), None);
+        assert_eq!(Date::from_iso_week_date(-262_145, 1, Weekday::Mon), None);
+        assert_eq!(Date::from_iso_week_date(i32::MAX, 1, Weekday::Mon), None);
+        assert_eq!(Date::from_iso_week_date(i32::MIN, 1, Weekday::Mon), None);
+        assert_eq!(IsoWeek::new(262_144, 1), None);
+        assert_eq!(IsoWeek::new(-262_145, 52), None);
+        assert_eq!(IsoWeek::new(i32::MAX, 1), None);
+        assert_eq!(IsoWeek::new(i32::MIN, 1), None);
+    }
+
+    #[test]
+    fn iso_week_edge_dates_are_exact() {
+        // 262142-12-31 is a Monday in 262143-W01; Tuesday to Sunday of that
+        // week are past the range.
+        let last = Date::from_ymd(262_142, 12, 31).unwrap();
+        assert_eq!(last.weekday(), Weekday::Mon);
+        assert_eq!(
+            Date::from_iso_week_date(262_143, 1, Weekday::Mon),
+            Some(last)
+        );
+        assert_eq!(Date::from_iso_week_date(262_143, 1, Weekday::Tue), None);
+        assert_eq!(Date::from_iso_week_date(262_143, 1, Weekday::Sun), None);
+        assert_eq!(
+            IsoWeek::new(262_143, 1).unwrap().weekday(Weekday::Sun),
+            None
+        );
+        // -262143-01-01 is a Thursday in -262143-W01; Monday to Wednesday of
+        // that week are before the range.
+        let first = Date::from_ymd(-262_143, 1, 1).unwrap();
+        assert_eq!(first.weekday(), Weekday::Thu);
+        assert_eq!(
+            Date::from_iso_week_date(-262_143, 1, Weekday::Thu),
+            Some(first)
+        );
+        assert_eq!(Date::from_iso_week_date(-262_143, 1, Weekday::Wed), None);
+        assert_eq!(Date::from_iso_week_date(-262_143, 1, Weekday::Mon), None);
+        // The week before that one is entirely before the range.
+        assert_eq!(IsoWeek::new(-262_144, 52), None);
+        assert_eq!(Date::from_iso_week_date(-262_144, 52, Weekday::Sun), None);
+    }
+
+    #[test]
+    fn iso_week_parsing_and_formatting() {
+        let new_year = Date::from_ymd(2023, 1, 1).unwrap();
+        assert_eq!(new_year.format("%G-W%V-%u").unwrap(), "2022-W52-7");
+        assert_eq!(new_year.format("%g-W%V-%w").unwrap(), "22-W52-0");
+        assert_eq!(
+            Date::parse_from_str("2022-W52-7", "%G-W%V-%u").unwrap(),
+            new_year
+        );
+        assert_eq!(
+            Date::parse_from_str("22-W52-7", "%g-W%V-%u").unwrap(),
+            new_year
+        );
+        assert_eq!(
+            Date::parse_from_str("2022-W52-Sun", "%G-W%V-%a").unwrap(),
+            new_year
+        );
+        assert_eq!(
+            Date::parse_from_str("2022-W52-0", "%G-W%V-%w").unwrap(),
+            new_year
+        );
+
+        let sunday = Date::from_ymd(2024, 1, 7).unwrap();
+        assert_eq!(
+            Date::parse_from_str("2024-W01-0", "%G-W%V-%w").unwrap(),
+            sunday
+        );
+        let date_time =
+            crate::NaiveDateTime::parse_from_str("2022-W52-7 12:34", "%G-W%V-%u %H:%M").unwrap();
+        assert_eq!(
+            date_time,
+            crate::NaiveDateTime::new(new_year, Time::from_hms_nano(12, 34, 0, 0).unwrap())
+        );
+        assert!(Date::parse_from_str("2024-W53-1", "%G-W%V-%u").is_err());
+        assert!(Date::parse_from_str("2024-W01", "%G-W%V").is_err());
+        assert!(Date::parse_from_str("2024-W01-1 2023", "%G-W%V-%u %Y").is_err());
+    }
+
+    #[test]
+    fn iso_week_parsing_at_the_range_edges() {
+        let first = Date::from_ymd(-262_143, 1, 1).unwrap();
+        let last = Date::from_ymd(262_142, 12, 31).unwrap();
+        assert_eq!(first.format("%G-W%V-%u").unwrap(), "-262143-W01-4");
+        assert_eq!(
+            Date::parse_from_str("-262143-W01-4", "%G-W%V-%u").unwrap(),
+            first
+        );
+        assert!(Date::parse_from_str("-262143-W01-1", "%G-W%V-%u").is_err());
+        assert_eq!(last.format("%G-W%V-%u").unwrap(), "+262143-W01-1");
+        assert_eq!(
+            Date::parse_from_str("+262143-W01-1", "%G-W%V-%u").unwrap(),
+            last
+        );
+        assert!(Date::parse_from_str("+262143-W01-2", "%G-W%V-%u").is_err());
+        assert!(Date::parse_from_str("+262144-W01-1", "%G-W%V-%u").is_err());
+    }
 
     fn rand64(state: &mut u64) -> u64 {
         *state = state

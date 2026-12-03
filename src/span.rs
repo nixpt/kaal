@@ -1,8 +1,10 @@
 #[cfg(feature = "std")]
 use crate::error::OutOfRangeError;
+use crate::error::SpanParseError;
 use core::fmt;
 use core::iter::Sum;
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+use core::str::FromStr;
 
 const NANOS_PER_MILLI: i128 = 1_000_000;
 const NANOS_PER_SEC: i128 = 1_000_000_000;
@@ -222,6 +224,48 @@ impl Span {
         ))
     }
 
+    /// Parses an ISO 8601 duration.
+    ///
+    /// Accepts the form [`fmt::Display`] writes plus the wider set ISO 8601
+    /// allows: weeks (`W`) or days (`D`) before the `T`, and hours, minutes and
+    /// seconds after it. Components must be in ISO order and may not repeat,
+    /// the `T` must be followed by at least one component, and at least one
+    /// component is required. A fraction may appear on the last component only,
+    /// separated by `.` or `,`.
+    ///
+    /// A day (`D`) is exactly 24 hours and a week (`W`) exactly 7 days. A
+    /// [`Span`] is a fixed length, not a calendar quantity, so it does not
+    /// follow daylight-saving changes. For the same reason years (`Y`) and
+    /// months (`M` before the `T`) are rejected, and a week duration cannot
+    /// combine with other components.
+    ///
+    /// Fraction digits are read up to the eighteenth and later digits are
+    /// ignored. The exact value is then truncated toward zero to a whole
+    /// nanosecond, so `PT0.0000000009S` is zero, `-PT0.0000000019S` is one
+    /// nanosecond below zero, and `PT0.0000000001H` is 360 ns. The result must
+    /// fit a [`Span`]; otherwise the error reports
+    /// [`is_out_of_range`](SpanParseError::is_out_of_range).
+    ///
+    /// Two extensions go beyond ISO 8601 and are accepted for leniency: an
+    /// optional leading `+` or `-` sign (a sign is not part of the basic ISO
+    /// 8601 duration), and lowercase designators, so `p1dt2h` parses as
+    /// `P1DT2H`. Both are covered by tests; do not rely on them when exchanging
+    /// data with strict parsers. [`fmt::Display`] only ever writes the
+    /// uppercase form.
+    ///
+    /// ```
+    /// use kaal::Span;
+    ///
+    /// assert_eq!(Span::parse_iso8601("P1DT2H").unwrap(), Span::hours(26));
+    /// assert_eq!(Span::parse_iso8601("P2W").unwrap(), Span::days(14));
+    /// assert_eq!(Span::parse_iso8601("-PT1.5S").unwrap(), Span::milliseconds(-1500));
+    /// assert_eq!(Span::parse_iso8601("PT0,25S").unwrap(), Span::milliseconds(250));
+    /// assert!(Span::parse_iso8601("P1Y").is_err());
+    /// ```
+    pub fn parse_iso8601(s: &str) -> Result<Span, SpanParseError> {
+        parse_iso8601(s.as_bytes())
+    }
+
     /// `(secs, nanos)` with `nanos` in `0..1_000_000_000` (floor division).
     pub(crate) fn floor_parts(&self) -> (i64, u32) {
         (
@@ -229,6 +273,145 @@ impl Span {
             self.nanos.rem_euclid(NANOS_PER_SEC) as u32,
         )
     }
+}
+
+/// Parses an ISO 8601 duration, after the optional leading sign.
+fn parse_iso8601(bytes: &[u8]) -> Result<Span, SpanParseError> {
+    let mut i = 0;
+    let negative = match bytes.first() {
+        Some(b'-') => {
+            i = 1;
+            true
+        }
+        Some(b'+') => {
+            i = 1;
+            false
+        }
+        _ => false,
+    };
+    if !matches!(bytes.get(i), Some(&b'P') | Some(&b'p')) {
+        return Err(SpanParseError::MISSING_DESIGNATOR);
+    }
+    i += 1;
+
+    let mut total: i128 = 0;
+    let mut last_ordinal: Option<u8> = None;
+    let mut in_time = false;
+    let mut components = 0u32;
+
+    while i < bytes.len() {
+        if bytes[i] == b'T' || bytes[i] == b't' {
+            if in_time {
+                return Err(SpanParseError::OUT_OF_ORDER);
+            }
+            in_time = true;
+            last_ordinal = Some(1);
+            i += 1;
+            if i == bytes.len() {
+                return Err(SpanParseError::MISSING_COMPONENT);
+            }
+            continue;
+        }
+
+        let (whole, fraction) = parse_duration_number(bytes, &mut i)?;
+        let unit = bytes
+            .get(i)
+            .ok_or(SpanParseError::MISSING_UNIT)?
+            .to_ascii_uppercase();
+        i += 1;
+        let (ordinal, unit_nanos) = match (in_time, unit) {
+            (false, b'W') => (0, 604_800 * NANOS_PER_SEC),
+            (false, b'D') => (1, 86_400 * NANOS_PER_SEC),
+            (true, b'H') => (2, 3600 * NANOS_PER_SEC),
+            (true, b'M') => (3, 60 * NANOS_PER_SEC),
+            (true, b'S') => (4, NANOS_PER_SEC),
+            (false, b'Y' | b'M') => return Err(SpanParseError::UNSUPPORTED_UNIT),
+            (false, b'H' | b'S') => return Err(SpanParseError::MISSING_T),
+            (true, b'D' | b'W') => return Err(SpanParseError::OUT_OF_ORDER),
+            _ => return Err(SpanParseError::INVALID_CHARACTER),
+        };
+        if let Some(previous) = last_ordinal {
+            if ordinal <= previous {
+                return Err(SpanParseError::OUT_OF_ORDER);
+            }
+        }
+        last_ordinal = Some(ordinal);
+        if unit == b'W' && i < bytes.len() {
+            return Err(SpanParseError::WEEK_ALONE);
+        }
+        if fraction.is_some() && i < bytes.len() {
+            return Err(SpanParseError::FRACTION_NOT_LAST);
+        }
+
+        let whole = i128::try_from(whole).map_err(|_| SpanParseError::OUT_OF_RANGE)?;
+        let mut part = whole
+            .checked_mul(unit_nanos)
+            .ok_or(SpanParseError::OUT_OF_RANGE)?;
+        if let Some((digits, count)) = fraction {
+            // `digits / 10^count` of the unit, scaled to 18 digits so the
+            // division truncates once, on the final nanosecond count.
+            let scaled = digits as i128 * 10i128.pow(FRACTION_DIGITS - count);
+            part = part
+                .checked_add(scaled * unit_nanos / FRACTION_SCALE)
+                .ok_or(SpanParseError::OUT_OF_RANGE)?;
+        }
+        total = total
+            .checked_add(part)
+            .ok_or(SpanParseError::OUT_OF_RANGE)?;
+        components += 1;
+    }
+
+    if components == 0 {
+        return Err(SpanParseError::MISSING_COMPONENT);
+    }
+    if negative {
+        total = -total;
+    }
+    Span::from_total_nanos(total).ok_or(SpanParseError::OUT_OF_RANGE)
+}
+
+/// Number of fraction digits kept by [`parse_duration_number`].
+const FRACTION_DIGITS: u32 = 18;
+const FRACTION_SCALE: i128 = 1_000_000_000_000_000_000;
+
+/// Reads a non-negative decimal number, returning the whole part and the
+/// fraction as `(digits, count)` with `count` digits kept (at most
+/// [`FRACTION_DIGITS`]; later digits are dropped). `None` means no point.
+fn parse_duration_number(
+    bytes: &[u8],
+    i: &mut usize,
+) -> Result<(u128, Option<(u64, u32)>), SpanParseError> {
+    let start = *i;
+    let mut whole: u128 = 0;
+    while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+        whole = whole
+            .checked_mul(10)
+            .and_then(|n| n.checked_add((bytes[*i] - b'0') as u128))
+            .ok_or(SpanParseError::OUT_OF_RANGE)?;
+        *i += 1;
+    }
+    if *i == start {
+        return Err(SpanParseError::MISSING_NUMBER);
+    }
+    if *i == bytes.len() || (bytes[*i] != b'.' && bytes[*i] != b',') {
+        return Ok((whole, None));
+    }
+
+    *i += 1;
+    let fraction_start = *i;
+    let mut fraction: u64 = 0;
+    let mut digits = 0u32;
+    while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+        if digits < FRACTION_DIGITS {
+            fraction = fraction * 10 + (bytes[*i] - b'0') as u64;
+            digits += 1;
+        }
+        *i += 1;
+    }
+    if *i == fraction_start {
+        return Err(SpanParseError::MISSING_NUMBER);
+    }
+    Ok((whole, Some((fraction, digits))))
 }
 
 impl Add for Span {
@@ -323,6 +506,14 @@ impl fmt::Display for Span {
 impl fmt::Debug for Span {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
+    }
+}
+
+impl FromStr for Span {
+    type Err = SpanParseError;
+    /// Parses an ISO 8601 duration; see [`Span::parse_iso8601`].
+    fn from_str(s: &str) -> Result<Span, SpanParseError> {
+        Span::parse_iso8601(s)
     }
 }
 
@@ -516,5 +707,131 @@ mod tests {
         assert_eq!(Span::ZERO.to_string(), "P0D");
         assert_eq!(Span::milliseconds(1500).to_string(), "PT1.5S");
         assert_eq!(Span::milliseconds(-1500).to_string(), "-PT1.5S");
+    }
+
+    #[test]
+    fn iso_parsing() {
+        let cases: &[(&str, Span)] = &[
+            ("P0D", Span::ZERO),
+            ("PT0S", Span::ZERO),
+            ("-P0D", Span::ZERO),
+            ("P1W", Span::days(7)),
+            ("P1D", Span::days(1)),
+            ("P1DT1H", Span::hours(25)),
+            ("PT1H30M", Span::minutes(90)),
+            ("PT1H30M15.5S", Span::milliseconds(5_415_500)),
+            ("PT1.5S", Span::milliseconds(1500)),
+            ("-PT1.5S", Span::milliseconds(-1500)),
+            ("+P2D", Span::days(2)),
+            ("P0.5D", Span::hours(12)),
+            ("PT1,25H", Span::minutes(75)),
+            ("PT36H", Span::hours(36)),
+            ("P00000000000000000000000000001D", Span::days(1)),
+            ("PT0.0000000009S", Span::ZERO),
+            ("p1dt2h", Span::hours(26)),
+            ("Pt1H30m", Span::minutes(90)),
+            ("-pt1.5s", Span::milliseconds(-1500)),
+            ("P1w", Span::days(7)),
+            ("pt0,25s", Span::milliseconds(250)),
+            ("PT0.0000000001H", Span::nanoseconds(360)),
+            ("P0.000000000001D", Span::nanoseconds(86)),
+            ("PT0.00000000001M", Span::nanoseconds(0)),
+            ("P0.0000000000001W", Span::nanoseconds(60)),
+            ("PT1.123456789123456789S", Span::nanoseconds(1_123_456_789)),
+            ("PT1.1234567890000000009S", Span::nanoseconds(1_123_456_789)),
+            ("-PT0.0000000019S", Span::nanoseconds(-1)),
+            ("P0.5W", Span::hours(84)),
+        ];
+        for &(s, expected) in cases {
+            assert_eq!(Span::parse_iso8601(s), Ok(expected), "{s}");
+            assert_eq!(s.parse::<Span>(), Ok(expected), "{s}");
+        }
+    }
+
+    #[test]
+    fn iso_rejects_malformed_durations() {
+        for s in [
+            "",
+            "P",
+            "PT",
+            "Q1D",
+            "1D",
+            "P1",
+            "P1Y",
+            "P1M",
+            "P1H",
+            "PT1D",
+            "P1W1D",
+            "P1D2D",
+            "PT1H1H",
+            "PT1M1H",
+            "PT1.5H30M",
+            "PT.5S",
+            "PT1.S",
+            "PT1S ",
+            "P1DT",
+            "P-D",
+            "PT1S1",
+            "P1DT",
+            "PTT1S",
+            "PT1HT1M",
+            "P1DT1D",
+            "P1D1W",
+            "PT1M1S1H",
+            "PT-1S",
+            "P-1D",
+            "P+1D",
+            "--P1D",
+            "PT1.5.5S",
+            "P1.D",
+            "PT1,S",
+            "P1.5DT1H",
+            "P1WT1H",
+            "pt",
+            "p",
+            "P1DT\u{0661}H",
+            "PT1\u{3000}S",
+            "PT1_000S",
+            "P0.5Y",
+            " P1D",
+            "P1D\n",
+        ] {
+            assert!(s.parse::<Span>().is_err(), "{s} should not parse");
+        }
+    }
+
+    #[test]
+    fn iso_range_and_error_messages() {
+        let out_of_range = Span::parse_iso8601("P999999999999999D").unwrap_err();
+        assert!(out_of_range.is_out_of_range());
+        assert_eq!(
+            Span::parse_iso8601("P1M").unwrap_err().to_string(),
+            "ISO 8601 years and months are not supported; use weeks or days"
+        );
+        for s in [
+            "P106751991167301D",
+            "-P106751991167301D",
+            "P9999999999999999999999999999999999999999D",
+            "PT340282366920938463463374607431768211456S",
+            "PT99999999999999999999999999999999999999S",
+            "PT9999999999999999999.9S",
+        ] {
+            let error = s.parse::<Span>().unwrap_err();
+            assert!(error.is_out_of_range(), "{s}");
+        }
+        assert!(Span::MAX.to_string().parse::<Span>().is_ok());
+        assert!(Span::MIN.to_string().parse::<Span>().is_ok());
+    }
+
+    #[test]
+    fn iso_round_trips_with_display() {
+        let mut state = 0x0BAD_CAFE_1234_5678;
+        let max = Span::MAX.nanos;
+        for _ in 0..10_000 {
+            let n = rand128(&mut state).rem_euclid(2 * max + 1) - max;
+            let span = Span { nanos: n };
+            let text = span.to_string();
+            assert_eq!(text.parse::<Span>(), Ok(span), "{text}");
+        }
     }
 }

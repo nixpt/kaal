@@ -168,9 +168,9 @@
 //! `Date::parse_from_str`, `NaiveDateTime::parse_from_str` and their
 //! [`compat`] counterparts follow chrono's rules (field widths, padding,
 //! whitespace, consistency checks and the error for each failure). Supported:
-//! `%Y %y %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f %.9f %3f %6f %9f %b %h
-//! %B %a %A %j %p %P %s %z %:z %::z %:::z %Z %n %t %%` and the composites `%D %F %R %T %X
-//! %c %x %r %v`. An offset (`%z`) is checked but a naive result drops it.
+//! `%Y %y %G %g %V %u %w %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f %.9f %3f %6f
+//! %9f %b %h %B %a %A %j %p %P %s %z %:z %::z %:::z %Z %n %t %%` and the composites
+//! `%D %F %R %T %X %c %x %r %v`. An offset (`%z`) is checked but a naive result drops it.
 //! `%s` is a non-negative Unix timestamp in seconds read as UTC: alone it gives
 //! the date and time, next to other fields it must agree with them, and
 //! `Date::parse_from_str` still needs a date from the other fields.
@@ -212,8 +212,8 @@ mod timestamp;
 pub mod tz;
 mod zoned;
 
-pub use date::{Date, Time, Weekday};
-pub use error::{FormatError, OutOfRangeError, ParseError};
+pub use date::{Date, IsoWeek, Time, Weekday};
+pub use error::{FormatError, OutOfRangeError, ParseError, SpanParseError};
 pub use interval::Interval;
 pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};

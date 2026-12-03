@@ -226,7 +226,7 @@ pub(crate) fn parse(s: &str) -> Result<Zoned, ParseError> {
     let local_secs = date.days_since_epoch() * 86_400 + hour * 3600 + min * 60 + sec;
     let total = (local_secs as i128 - off as i128) * 1_000_000_000 + nano as i128;
     let ts = Timestamp::from_total_nanos(total).ok_or(ParseError::OUT_OF_RANGE)?;
-    Ok(Zoned::new(ts, offset))
+    Zoned::checked_new(ts, offset).ok_or(ParseError::OUT_OF_RANGE)
 }
 
 /// `min..=max` ASCII digits (a longer run stops at `max`); overflow of `i64` is out of range.
@@ -330,5 +330,5 @@ pub(crate) fn parse_relaxed(input: &str) -> Result<Zoned, ParseError> {
     let local_secs = date.days_since_epoch() * 86_400 + hour * 3600 + min * 60 + sec;
     let total = (local_secs as i128 - off as i128) * 1_000_000_000 + (nano as i64 + extra) as i128;
     let ts = Timestamp::from_total_nanos(total).ok_or(ParseError::OUT_OF_RANGE)?;
-    Ok(Zoned::new(ts, offset))
+    Zoned::checked_new(ts, offset).ok_or(ParseError::OUT_OF_RANGE)
 }

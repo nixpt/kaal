@@ -4,6 +4,7 @@ use crate::format::{self, Fields};
 use crate::heap::*;
 use crate::rfc2822;
 use crate::rfc3339::{self, SecondsFormat};
+use crate::timestamp::{MAX_SECS, MIN_SECS};
 #[cfg(feature = "std")]
 use crate::tz::TimeZoneData;
 use crate::{Offset, Span, Timestamp};
@@ -24,8 +25,41 @@ pub struct Zoned {
 
 impl Zoned {
     /// The instant `ts` seen from `off`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the local date and time in `off` would fall outside the
+    /// supported years, as for [`Timestamp::MAX`] at a positive offset. Use
+    /// [`checked_new`](Zoned::checked_new) to get `None` instead.
     pub const fn new(ts: Timestamp, off: Offset) -> Zoned {
-        Zoned { ts, off }
+        match Zoned::checked_new(ts, off) {
+            Some(z) => z,
+            None => panic!("the instant is out of range for the offset"),
+        }
+    }
+
+    /// The instant `ts` seen from `off`; `None` when the local date and time in
+    /// `off` would fall outside the supported years.
+    ///
+    /// The range of local times is the range of instants, so an instant within
+    /// an offset's length of either end is out of range at one sign of that
+    /// offset.
+    ///
+    /// ```
+    /// use kaal::{Offset, Timestamp, Zoned};
+    ///
+    /// let plus_14 = Offset::east(14 * 3600).unwrap();
+    /// assert!(Zoned::checked_new(Timestamp::MAX, plus_14).is_none());
+    /// assert!(Zoned::checked_new(Timestamp::MIN, plus_14).is_some());
+    /// assert!(Zoned::checked_new(Timestamp::MAX, Offset::UTC).is_some());
+    /// ```
+    pub const fn checked_new(ts: Timestamp, off: Offset) -> Option<Zoned> {
+        let local = ts.as_secs() + off.as_secs() as i64;
+        if local >= MIN_SECS && local <= MAX_SECS {
+            Some(Zoned { ts, off })
+        } else {
+            None
+        }
     }
 
     /// The civil date and time in `off` converted to an instant; `None` out of range.
@@ -44,8 +78,63 @@ impl Zoned {
         self.off
     }
     /// The same instant in another offset.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the local date and time in `off` would fall outside the
+    /// supported years; see [`checked_with_offset`](Zoned::checked_with_offset).
     pub fn with_offset(&self, off: Offset) -> Zoned {
         Zoned::new(self.ts, off)
+    }
+
+    /// The same instant in another offset; `None` when the local date and time
+    /// in `off` would fall outside the supported years.
+    pub fn checked_with_offset(&self, off: Offset) -> Option<Zoned> {
+        Zoned::checked_new(self.ts, off)
+    }
+
+    /// The signed length from `other` to `self`, comparing the instants and
+    /// ignoring the offsets.
+    ///
+    /// ```
+    /// use kaal::{Offset, Span, Zoned};
+    ///
+    /// let a: Zoned = "2023-11-14T12:00:00+01:00".parse().unwrap();
+    /// let b: Zoned = "2023-11-14T11:00:00Z".parse().unwrap();
+    /// assert_eq!(a.signed_duration_since(b), Span::ZERO);
+    /// assert_eq!(a.signed_duration_since(b.with_offset(Offset::east(9 * 3600).unwrap())), Span::ZERO);
+    /// ```
+    pub fn signed_duration_since(self, other: Zoned) -> Span {
+        self.ts.signed_duration_since(other.ts)
+    }
+
+    /// Adds a fixed span to the instant, keeping the offset; `None` when the
+    /// result, or its local date and time in this offset, leaves the supported
+    /// range.
+    ///
+    /// This is elapsed time, not calendar time: a day is always 86,400 seconds
+    /// and daylight-saving rules are not consulted, because a [`Zoned`] carries
+    /// a fixed offset. Use [`checked_add_months`](Zoned::checked_add_months) for
+    /// calendar arithmetic, or the `_in_zone` methods when a zone's rules must
+    /// be applied.
+    ///
+    /// ```
+    /// use kaal::{Span, Zoned};
+    ///
+    /// let z: Zoned = "2023-11-14T22:13:20+05:30".parse().unwrap();
+    /// let later = z + Span::hours(2);
+    /// assert_eq!(later.to_rfc3339(), "2023-11-15T00:13:20+05:30");
+    /// assert_eq!(later.offset(), z.offset());
+    /// ```
+    pub fn checked_add(self, span: Span) -> Option<Zoned> {
+        Zoned::checked_new(self.ts.checked_add(span)?, self.off)
+    }
+
+    /// Subtracts a fixed span from the instant, keeping the offset; `None` when
+    /// the result, or its local date and time in this offset, leaves the
+    /// supported range.
+    pub fn checked_sub(self, span: Span) -> Option<Zoned> {
+        Zoned::checked_new(self.ts.checked_sub(span)?, self.off)
     }
 
     /// Adds whole calendar months in this offset, keeping the clock time and
@@ -75,13 +164,13 @@ impl Zoned {
     /// Rounds the instant to the nearest multiple of `unit` counted from the
     /// Unix epoch, keeping the offset; `None` for a zero unit or out of range.
     pub fn duration_round(self, unit: Span) -> Option<Zoned> {
-        Some(Zoned::new(self.ts.duration_round(unit)?, self.off))
+        Zoned::checked_new(self.ts.duration_round(unit)?, self.off)
     }
 
     /// Rounds the instant toward the epoch to a multiple of `unit`, keeping the
     /// offset; `None` for a zero unit.
     pub fn duration_trunc(self, unit: Span) -> Option<Zoned> {
-        Some(Zoned::new(self.ts.duration_trunc(unit)?, self.off))
+        Zoned::checked_new(self.ts.duration_trunc(unit)?, self.off)
     }
 
     /// Rounds the local date to the nearest date on `weekday`, keeping the wall
@@ -376,6 +465,41 @@ impl Hash for Zoned {
     }
 }
 
+impl core::ops::Sub<Zoned> for Zoned {
+    type Output = Span;
+    /// The signed length from `rhs` to `self`, comparing the instants.
+    fn sub(self, rhs: Zoned) -> Span {
+        self.signed_duration_since(rhs)
+    }
+}
+
+impl core::ops::Add<Span> for Zoned {
+    type Output = Zoned;
+    /// Adds elapsed time, keeping the offset; panics when the result is out of
+    /// range.
+    fn add(self, rhs: Span) -> Zoned {
+        self.checked_add(rhs).expect("`Zoned + Span` overflowed")
+    }
+}
+impl core::ops::Sub<Span> for Zoned {
+    type Output = Zoned;
+    /// Subtracts elapsed time, keeping the offset; panics when the result is out
+    /// of range.
+    fn sub(self, rhs: Span) -> Zoned {
+        self.checked_sub(rhs).expect("`Zoned - Span` overflowed")
+    }
+}
+impl core::ops::AddAssign<Span> for Zoned {
+    fn add_assign(&mut self, rhs: Span) {
+        *self = *self + rhs;
+    }
+}
+impl core::ops::SubAssign<Span> for Zoned {
+    fn sub_assign(&mut self, rhs: Span) {
+        *self = *self - rhs;
+    }
+}
+
 impl fmt::Display for Zoned {
     /// RFC 3339 with `Z` for a zero offset.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -504,11 +628,151 @@ mod tests {
     }
 
     #[test]
+    fn differences_compare_instants() {
+        let a: Zoned = "2020-01-01T12:00:00+01:00".parse().unwrap();
+        let b: Zoned = "2020-01-01T11:00:00Z".parse().unwrap();
+        assert_eq!(a.signed_duration_since(b), Span::ZERO);
+        assert_eq!(a - b, Span::ZERO);
+        let later: Zoned = "2020-01-01T12:00:01+01:00".parse().unwrap();
+        assert_eq!(later.signed_duration_since(a), Span::seconds(1));
+        assert_eq!(a.signed_duration_since(later), Span::seconds(-1));
+    }
+
+    #[test]
     fn eq_ignores_offset() {
         let a: Zoned = "2020-01-01T12:00:00+01:00".parse().unwrap();
         let b: Zoned = "2020-01-01T11:00:00Z".parse().unwrap();
         assert_eq!(a, b);
         assert_ne!(a.offset(), b.offset());
+    }
+
+    #[test]
+    fn span_arithmetic_is_elapsed_time_and_keeps_offset() {
+        let z: Zoned = "2023-11-14T22:13:20.750+05:30".parse().unwrap();
+        let later = z + Span::hours(2);
+        assert_eq!(
+            later.timestamp(),
+            z.timestamp().checked_add(Span::hours(2)).unwrap()
+        );
+        assert_eq!(later.offset(), z.offset());
+        assert_eq!(later.to_rfc3339(), "2023-11-15T00:13:20.750+05:30");
+        assert_eq!(later - Span::hours(2), z);
+        assert_eq!((later - Span::hours(2)).offset(), z.offset());
+        assert_eq!(
+            z.checked_sub(Span::hours(2)).unwrap().to_rfc3339(),
+            "2023-11-14T20:13:20.750+05:30"
+        );
+
+        let mut assigned = z;
+        assigned += Span::minutes(1);
+        assigned -= Span::seconds(1);
+        assert_eq!(assigned.timestamp(), z.timestamp() + Span::seconds(59));
+        assert_eq!(assigned.offset(), z.offset());
+    }
+
+    #[test]
+    fn span_arithmetic_reports_overflow() {
+        let off = Offset::east(5 * 3600).unwrap();
+        let max = Timestamp::MAX.checked_sub(Span::hours(5)).unwrap();
+        let min = Timestamp::MIN;
+        assert_eq!(
+            Zoned::new(Timestamp::MAX, Offset::UTC).checked_add(Span::nanoseconds(1)),
+            None
+        );
+        assert_eq!(
+            Zoned::new(Timestamp::MIN, off).checked_sub(Span::nanoseconds(1)),
+            None
+        );
+        assert_eq!(
+            Zoned::new(Timestamp::MAX, Offset::UTC).checked_add(Span::ZERO),
+            Some(Zoned::new(Timestamp::MAX, Offset::UTC))
+        );
+        assert_eq!(
+            Zoned::new(max, off).checked_add(Span::ZERO),
+            Some(Zoned::new(max, off))
+        );
+        assert_eq!(
+            Zoned::new(min, off).checked_sub(Span::ZERO).unwrap().ts,
+            min
+        );
+    }
+
+    #[test]
+    fn local_time_cannot_leave_the_supported_years() {
+        let plus_14 = Offset::east(14 * 3600).unwrap();
+        let minus_12 = Offset::west(12 * 3600).unwrap();
+
+        // The last instants seen from +14:00 are 14 hours before Timestamp::MAX.
+        assert_eq!(Zoned::checked_new(Timestamp::MAX, plus_14), None);
+        assert_eq!(Zoned::checked_new(Timestamp::MIN, minus_12), None);
+        assert!(Zoned::checked_new(Timestamp::MAX, Offset::UTC).is_some());
+        assert!(Zoned::checked_new(Timestamp::MIN, plus_14).is_some());
+        let last = Timestamp::MAX.checked_sub(Span::hours(14)).unwrap();
+        let z = Zoned::checked_new(last, plus_14).unwrap();
+        assert_eq!(z.date().year(), 262_142);
+        assert_eq!(z.to_rfc3339(), "+262142-12-31T23:59:59.999999999+14:00");
+        assert_eq!(
+            Zoned::checked_new(last.checked_add(Span::nanoseconds(1)).unwrap(), plus_14),
+            None
+        );
+        let first = Timestamp::MIN.checked_add(Span::hours(12)).unwrap();
+        assert!(Zoned::checked_new(first, minus_12).is_some());
+        assert_eq!(
+            Zoned::checked_new(first.checked_sub(Span::nanoseconds(1)).unwrap(), minus_12),
+            None
+        );
+
+        // Changing offset or adding a span cannot step across the same line.
+        assert_eq!(
+            Zoned::new(Timestamp::MAX, Offset::UTC).checked_with_offset(plus_14),
+            None
+        );
+        assert_eq!(
+            Zoned::new(Timestamp::MAX, Offset::UTC).checked_with_offset(minus_12),
+            Some(Zoned::new(Timestamp::MAX, minus_12))
+        );
+        assert_eq!(Zoned::new(last, plus_14).checked_add(Span::hours(1)), None);
+        assert_eq!(
+            Zoned::new(last, plus_14).checked_add(Span::nanoseconds(1)),
+            None
+        );
+        assert_eq!(
+            Zoned::new(first, minus_12).checked_sub(Span::nanoseconds(1)),
+            None
+        );
+        assert_eq!(
+            Zoned::new(first, minus_12).checked_sub(Span::ZERO),
+            Some(Zoned::new(first, minus_12))
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range for the offset")]
+    fn new_panics_past_the_supported_years() {
+        let _ = Zoned::new(Timestamp::MAX, Offset::east(14 * 3600).unwrap());
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range for the offset")]
+    fn with_offset_panics_past_the_supported_years() {
+        let _ = Zoned::new(Timestamp::MAX, Offset::UTC).with_offset(Offset::east(1).unwrap());
+    }
+
+    #[test]
+    fn parsing_rejects_a_leap_second_past_the_supported_years() {
+        // :60 carries into the next second, which is past the last year.
+        assert!("+262142-12-31T23:59:60+14:00".parse::<Zoned>().is_err());
+        assert!(
+            "+262142-12-31T23:59:59.999999999+14:00"
+                .parse::<Zoned>()
+                .is_ok()
+        );
+        assert!(
+            "+262142-12-31T23:59:59.999999999+14:00"
+                .parse::<Zoned>()
+                .is_ok()
+        );
+        assert!(Zoned::parse_rfc2822("Mon, 31 Dec +262142 23:59:60 +1400").is_err(),);
     }
 
     #[test]
