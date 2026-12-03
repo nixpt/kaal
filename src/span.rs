@@ -1,0 +1,327 @@
+use crate::error::OutOfRangeError;
+use core::fmt;
+use core::iter::Sum;
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+
+const NANOS_PER_MILLI: i128 = 1_000_000;
+const NANOS_PER_SEC: i128 = 1_000_000_000;
+/// Same bound as chrono's `TimeDelta`: `i64::MAX` milliseconds either way.
+const MAX_NANOS: i128 = i64::MAX as i128 * NANOS_PER_MILLI;
+
+/// A signed length of time with nanosecond resolution.
+///
+/// The range is `±i64::MAX` milliseconds, the same as chrono's `TimeDelta`,
+/// so constructors that overflow there panic (the `try_*` forms return `None`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Span {
+    nanos: i128,
+}
+
+impl Span {
+    /// The zero-length span.
+    pub const ZERO: Span = Span { nanos: 0 };
+    /// The longest positive span: `i64::MAX` milliseconds.
+    pub const MAX: Span = Span { nanos: MAX_NANOS };
+    /// The longest negative span.
+    pub const MIN: Span = Span { nanos: -MAX_NANOS };
+
+    pub(crate) fn from_total_nanos(nanos: i128) -> Option<Span> {
+        if (-MAX_NANOS..=MAX_NANOS).contains(&nanos) {
+            Some(Span { nanos })
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn total_nanos(self) -> i128 {
+        self.nanos
+    }
+
+    fn scaled(n: i64, unit: i128) -> Option<Span> {
+        Span::from_total_nanos(n as i128 * unit)
+    }
+
+    /// `secs` whole seconds plus `nanos` nanoseconds (both may be negative).
+    pub fn new(secs: i64, nanos: i32) -> Option<Span> {
+        Span::from_total_nanos(secs as i128 * NANOS_PER_SEC + nanos as i128)
+    }
+
+    /// The zero-length span.
+    pub const fn zero() -> Span {
+        Span::ZERO
+    }
+
+    /// Weeks. Panics when out of range; see [`Span::try_weeks`].
+    pub fn weeks(n: i64) -> Span {
+        Span::try_weeks(n).expect("Span::weeks out of bounds")
+    }
+    /// Days. Panics when out of range; see [`Span::try_days`].
+    pub fn days(n: i64) -> Span {
+        Span::try_days(n).expect("Span::days out of bounds")
+    }
+    /// Hours. Panics when out of range; see [`Span::try_hours`].
+    pub fn hours(n: i64) -> Span {
+        Span::try_hours(n).expect("Span::hours out of bounds")
+    }
+    /// Minutes. Panics when out of range; see [`Span::try_minutes`].
+    pub fn minutes(n: i64) -> Span {
+        Span::try_minutes(n).expect("Span::minutes out of bounds")
+    }
+    /// Seconds. Panics when out of range; see [`Span::try_seconds`].
+    pub fn seconds(n: i64) -> Span {
+        Span::try_seconds(n).expect("Span::seconds out of bounds")
+    }
+    /// Milliseconds. Panics for `i64::MIN`, which is one below [`Span::MIN`].
+    pub fn milliseconds(n: i64) -> Span {
+        Span::try_milliseconds(n).expect("Span::milliseconds out of bounds")
+    }
+    /// Microseconds (always in range).
+    pub fn microseconds(n: i64) -> Span {
+        Span::scaled(n, 1000).expect("i64 microseconds are always in range")
+    }
+    /// Nanoseconds (always in range).
+    pub fn nanoseconds(n: i64) -> Span {
+        Span { nanos: n as i128 }
+    }
+
+    /// Weeks, or `None` when out of range.
+    pub fn try_weeks(n: i64) -> Option<Span> {
+        Span::scaled(n, 604_800 * NANOS_PER_SEC)
+    }
+    /// Days, or `None` when out of range.
+    pub fn try_days(n: i64) -> Option<Span> {
+        Span::scaled(n, 86_400 * NANOS_PER_SEC)
+    }
+    /// Hours, or `None` when out of range.
+    pub fn try_hours(n: i64) -> Option<Span> {
+        Span::scaled(n, 3600 * NANOS_PER_SEC)
+    }
+    /// Minutes, or `None` when out of range.
+    pub fn try_minutes(n: i64) -> Option<Span> {
+        Span::scaled(n, 60 * NANOS_PER_SEC)
+    }
+    /// Seconds, or `None` when out of range.
+    pub fn try_seconds(n: i64) -> Option<Span> {
+        Span::scaled(n, NANOS_PER_SEC)
+    }
+    /// Milliseconds, or `None` for `i64::MIN`.
+    pub fn try_milliseconds(n: i64) -> Option<Span> {
+        Span::scaled(n, NANOS_PER_MILLI)
+    }
+
+    /// Whole weeks, truncated toward zero.
+    pub fn num_weeks(&self) -> i64 {
+        self.num_days() / 7
+    }
+    /// Whole days, truncated toward zero.
+    pub fn num_days(&self) -> i64 {
+        self.num_seconds() / 86_400
+    }
+    /// Whole hours, truncated toward zero.
+    pub fn num_hours(&self) -> i64 {
+        self.num_seconds() / 3600
+    }
+    /// Whole minutes, truncated toward zero.
+    pub fn num_minutes(&self) -> i64 {
+        self.num_seconds() / 60
+    }
+    /// Whole seconds, truncated toward zero.
+    pub fn num_seconds(&self) -> i64 {
+        (self.nanos / NANOS_PER_SEC) as i64
+    }
+    /// Whole milliseconds, truncated toward zero.
+    pub fn num_milliseconds(&self) -> i64 {
+        (self.nanos / NANOS_PER_MILLI) as i64
+    }
+    /// Whole microseconds, truncated toward zero; `None` when it overflows `i64`.
+    pub fn num_microseconds(&self) -> Option<i64> {
+        i64::try_from(self.nanos / 1000).ok()
+    }
+    /// Nanoseconds; `None` when it overflows `i64`.
+    pub fn num_nanoseconds(&self) -> Option<i64> {
+        i64::try_from(self.nanos).ok()
+    }
+    /// The sub-second part, with the same sign as the span.
+    pub fn subsec_nanos(&self) -> i32 {
+        (self.nanos % NANOS_PER_SEC) as i32
+    }
+
+    /// True for a zero-length span.
+    pub fn is_zero(&self) -> bool {
+        self.nanos == 0
+    }
+    /// True when the span is below zero.
+    pub fn is_negative(&self) -> bool {
+        self.nanos < 0
+    }
+    /// The absolute value.
+    pub fn abs(self) -> Span {
+        Span {
+            nanos: self.nanos.abs(),
+        }
+    }
+
+    /// Sum, or `None` on overflow.
+    pub fn checked_add(self, rhs: Span) -> Option<Span> {
+        Span::from_total_nanos(self.nanos + rhs.nanos)
+    }
+    /// Difference, or `None` on overflow.
+    pub fn checked_sub(self, rhs: Span) -> Option<Span> {
+        Span::from_total_nanos(self.nanos - rhs.nanos)
+    }
+
+    /// Converts from [`std::time::Duration`]; fails above [`Span::MAX`].
+    pub fn from_std(d: std::time::Duration) -> Result<Span, OutOfRangeError> {
+        Span::from_total_nanos(d.as_nanos() as i128).ok_or(OutOfRangeError(()))
+    }
+    /// Converts to [`std::time::Duration`]; fails for negative spans.
+    pub fn to_std(&self) -> Result<std::time::Duration, OutOfRangeError> {
+        if self.nanos < 0 {
+            return Err(OutOfRangeError(()));
+        }
+        Ok(std::time::Duration::new(
+            (self.nanos / NANOS_PER_SEC) as u64,
+            (self.nanos % NANOS_PER_SEC) as u32,
+        ))
+    }
+
+    /// `(secs, nanos)` with `nanos` in `0..1_000_000_000` (floor division).
+    pub(crate) fn floor_parts(&self) -> (i64, u32) {
+        (
+            self.nanos.div_euclid(NANOS_PER_SEC) as i64,
+            self.nanos.rem_euclid(NANOS_PER_SEC) as u32,
+        )
+    }
+}
+
+impl Add for Span {
+    type Output = Span;
+    fn add(self, rhs: Span) -> Span {
+        self.checked_add(rhs).expect("`Span + Span` overflowed")
+    }
+}
+impl Sub for Span {
+    type Output = Span;
+    fn sub(self, rhs: Span) -> Span {
+        self.checked_sub(rhs).expect("`Span - Span` overflowed")
+    }
+}
+impl AddAssign for Span {
+    fn add_assign(&mut self, rhs: Span) {
+        *self = *self + rhs;
+    }
+}
+impl SubAssign for Span {
+    fn sub_assign(&mut self, rhs: Span) {
+        *self = *self - rhs;
+    }
+}
+impl Neg for Span {
+    type Output = Span;
+    fn neg(self) -> Span {
+        Span { nanos: -self.nanos }
+    }
+}
+impl Mul<i32> for Span {
+    type Output = Span;
+    fn mul(self, rhs: i32) -> Span {
+        Span::from_total_nanos(self.nanos * rhs as i128).expect("`Span * i32` overflowed")
+    }
+}
+impl Div<i32> for Span {
+    type Output = Span;
+    fn div(self, rhs: i32) -> Span {
+        assert!(rhs != 0, "`i32` is zero");
+        // Same rounding as chrono: divide the seconds, then the sub-second part, then carry.
+        let (secs, nanos) = self.floor_parts();
+        let (secs, nanos) = (secs, nanos as i32);
+        let r = rhs as i64;
+        let quot = secs / r;
+        let extra = (secs % r) * 1_000_000_000 / r;
+        let nanos = nanos / rhs + extra as i32;
+        let (quot, nanos) = match nanos {
+            i32::MIN..=-1 => (quot - 1, nanos + 1_000_000_000),
+            1_000_000_000..=i32::MAX => (quot + 1, nanos - 1_000_000_000),
+            _ => (quot, nanos),
+        };
+        Span::from_total_nanos(quot as i128 * NANOS_PER_SEC + nanos as i128)
+            .expect("`Span / i32` out of range")
+    }
+}
+impl Sum for Span {
+    fn sum<I: Iterator<Item = Span>>(iter: I) -> Span {
+        iter.fold(Span::ZERO, |a, b| a + b)
+    }
+}
+impl<'a> Sum<&'a Span> for Span {
+    fn sum<I: Iterator<Item = &'a Span>>(iter: I) -> Span {
+        iter.fold(Span::ZERO, |a, b| a + *b)
+    }
+}
+
+impl fmt::Display for Span {
+    /// ISO 8601 duration, in the same form chrono prints (`PT1.5S`, `-PT3S`, `P0D`).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sign = if self.nanos < 0 { "-" } else { "" };
+        write!(f, "{sign}P")?;
+        let abs = self.nanos.unsigned_abs();
+        if abs == 0 {
+            return f.write_str("0D");
+        }
+        let secs = abs / NANOS_PER_SEC as u128;
+        let mut frac = (abs % NANOS_PER_SEC as u128) as u32;
+        write!(f, "T{secs}")?;
+        if frac > 0 {
+            let mut figures = 9usize;
+            while frac % 10 == 0 {
+                frac /= 10;
+                figures -= 1;
+            }
+            write!(f, ".{frac:0figures$}")?;
+        }
+        f.write_str("S")
+    }
+}
+
+impl fmt::Debug for Span {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncation_toward_zero() {
+        let s = Span::milliseconds(-1500);
+        assert_eq!(s.num_seconds(), -1);
+        assert_eq!(s.num_milliseconds(), -1500);
+        assert_eq!(s.subsec_nanos(), -500_000_000);
+        assert_eq!(s.floor_parts(), (-2, 500_000_000));
+    }
+
+    #[test]
+    fn bounds() {
+        assert!(Span::try_hours(i64::MAX).is_none());
+        assert!(Span::try_days(106_751_991_167).is_some());
+        assert_eq!(Span::MAX.num_milliseconds(), i64::MAX);
+        assert!(Span::MAX.checked_add(Span::nanoseconds(1)).is_none());
+    }
+
+    #[test]
+    fn std_conversions() {
+        let d = std::time::Duration::new(5, 7);
+        assert_eq!(Span::from_std(d).unwrap().to_std().unwrap(), d);
+        assert!(Span::seconds(-1).to_std().is_err());
+        assert!(Span::from_std(std::time::Duration::MAX).is_err());
+    }
+
+    #[test]
+    fn display_iso() {
+        assert_eq!(Span::ZERO.to_string(), "P0D");
+        assert_eq!(Span::milliseconds(1500).to_string(), "PT1.5S");
+        assert_eq!(Span::milliseconds(-1500).to_string(), "-PT1.5S");
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "kaal"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.74"
+description = "Std-only time library: UTC instants, spans, civil dates, fixed offsets, RFC 3339, strftime, local time from TZif."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nixpt/kaal"
+readme = "README.md"
+keywords = ["time", "date", "datetime", "rfc3339", "chrono"]
+categories = ["date-and-time"]
+exclude = ["/.github"]
+
+[features]
+default = []
+# Serialize/Deserialize, wire-compatible with chrono's `serde` feature.
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", optional = true, default-features = false, features = ["std"] }
+
+[dev-dependencies]
+chrono = { version = "0.4.38", default-features = false, features = ["std", "clock", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package.metadata.docs.rs]
+all-features = true
