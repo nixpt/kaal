@@ -1022,3 +1022,85 @@ fn invalid_date_strings_rejected_like_chrono() {
     }
     report("naive_date_strings", 11);
 }
+
+/// Month arithmetic against chrono: identical clamping, identical range edges.
+#[test]
+fn months_match_chrono() {
+    let n = cases();
+    let mut r = Rng::new(0x6d6f_6e74_6873);
+    let fixed = k::FixedOffset::east_opt(3600).unwrap();
+    let cfixed = chrono::FixedOffset::east_opt(3600).unwrap();
+    for _ in 0..n {
+        let (y, m, d) = match r.below(6) {
+            0 => (
+                r.range(-262_143, 262_142) as i32,
+                r.range(1, 12) as u32,
+                r.range(1, 31) as u32,
+            ),
+            1 => (
+                r.range(1900, 2100) as i32,
+                *r.pick(&[1u32, 2, 3, 5, 8, 12]),
+                *r.pick(&[28u32, 29, 30, 31]),
+            ),
+            2 => (r.range(-10_000, 10_000) as i32, 1, 31),
+            3 => (2024, 2, 29),
+            4 => (
+                r.range(-262_143, -262_000) as i32,
+                r.range(1, 12) as u32,
+                r.range(1, 31) as u32,
+            ),
+            _ => (
+                r.range(262_000, 262_142) as i32,
+                r.range(1, 12) as u32,
+                r.range(1, 31) as u32,
+            ),
+        };
+        let (Some(cd), Some(kd)) = (
+            chrono::NaiveDate::from_ymd_opt(y, m, d),
+            k::NaiveDate::from_ymd_opt(y, m, d),
+        ) else {
+            continue;
+        };
+        let months = r.range(0, 2400) as u32;
+        let cm = chrono::Months::new(months);
+        let km = kaal::Months::new(months);
+
+        assert_eq!(
+            cd.checked_add_months(cm).map(|d| d.to_string()),
+            kd.checked_add_months(km).map(|d| d.into_date().to_string()),
+            "add {months} months to {cd}"
+        );
+        assert_eq!(
+            cd.checked_sub_months(cm).map(|d| d.to_string()),
+            kd.checked_sub_months(km).map(|d| d.into_date().to_string()),
+            "sub {months} months from {cd}"
+        );
+
+        let cdt = cd.and_hms_opt(12, 34, 56).unwrap().and_utc();
+        let kts = kaal::Timestamp::from_secs(cdt.timestamp()).unwrap();
+        assert_eq!(
+            cdt.checked_add_months(cm).map(|d| d.to_rfc3339()),
+            kts.checked_add_months(months as i64)
+                .map(|t| t.to_rfc3339()),
+            "utc add {months} months to {cd}"
+        );
+
+        if (1600..=2400).contains(&y) {
+            let c = <chrono::FixedOffset as chrono::TimeZone>::with_ymd_and_hms(
+                &cfixed, y, m, d, 23, 30, 0,
+            )
+            .single();
+            let kz = <k::FixedOffset as k::TimeZone>::with_ymd_and_hms(&fixed, y, m, d, 23, 30, 0)
+                .single();
+            assert_eq!(c.is_some(), kz.is_some(), "fixed offset construct {cd}");
+            if let (Some(c), Some(kz)) = (c, kz) {
+                assert_eq!(
+                    c.checked_add_months(cm).map(|d| d.to_rfc3339()),
+                    kz.checked_add_months(km).map(|d| d.to_rfc3339()),
+                    "fixed offset add {months} months to {cd}"
+                );
+            }
+        }
+    }
+    report("months", n);
+}

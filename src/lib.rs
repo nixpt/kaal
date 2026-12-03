@@ -29,7 +29,10 @@
 //!   unpadded fields, spaces between components, `UTC`, offsets without a
 //!   colon and signed years outside 0..=9999. `parse_rfc3339` is the strict
 //!   form, as chrono's `parse_from_rfc3339`.
-//! * Not provided: month arithmetic, rounding and RFC 2822.
+//! * Month arithmetic ([`Months`], `checked_add_months` on [`Date`],
+//!   [`NaiveDateTime`], [`Timestamp`] and [`Zoned`]) clamps the day to the last
+//!   day of the target month, as chrono does.
+//! * Not provided: rounding and RFC 2822.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second
@@ -63,6 +66,7 @@ pub mod compat;
 mod date;
 mod error;
 mod format;
+mod months;
 mod naive;
 mod offset;
 mod rfc3339;
@@ -76,6 +80,7 @@ mod zoned;
 
 pub use date::{Date, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError};
+pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;
 pub use rfc3339::SecondsFormat;

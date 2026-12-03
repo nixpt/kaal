@@ -16,6 +16,7 @@ use core::str::FromStr;
 
 pub use crate::date::Weekday;
 pub use crate::error::{OutOfRangeError, ParseError};
+pub use crate::months::Months;
 pub use crate::rfc3339::SecondsFormat;
 #[cfg(feature = "serde")]
 pub use crate::serde;
@@ -146,6 +147,18 @@ impl NaiveDate {
     /// Subtracts a span, truncated to whole days; `None` out of range.
     pub fn checked_sub_signed(self, rhs: Duration) -> Option<NaiveDate> {
         self.0.checked_add_days(-rhs.num_days()).map(NaiveDate)
+    }
+    /// Adds calendar months, clamping the day to the end of the target month.
+    pub fn checked_add_months(self, months: Months) -> Option<NaiveDate> {
+        self.0
+            .checked_add_months(months.as_u32() as i64)
+            .map(NaiveDate)
+    }
+    /// Subtracts calendar months, clamping the day to the end of the target month.
+    pub fn checked_sub_months(self, months: Months) -> Option<NaiveDate> {
+        self.0
+            .checked_sub_months(months.as_u32() as i64)
+            .map(NaiveDate)
     }
     /// `self - rhs` in whole days.
     pub fn signed_duration_since(self, rhs: NaiveDate) -> Duration {
@@ -446,6 +459,20 @@ impl NaiveDateTime {
     pub fn and_utc(&self) -> DateTime<Utc> {
         DateTime::from_parts(self.0.and_utc(), Utc)
     }
+    /// Adds calendar months, keeping the time of day and clamping the day to
+    /// the end of the target month.
+    pub fn checked_add_months(self, months: Months) -> Option<NaiveDateTime> {
+        self.0
+            .checked_add_months(months.as_u32() as i64)
+            .map(NaiveDateTime)
+    }
+    /// Subtracts calendar months, keeping the time of day and clamping the day
+    /// to the end of the target month.
+    pub fn checked_sub_months(self, months: Months) -> Option<NaiveDateTime> {
+        self.0
+            .checked_sub_months(months.as_u32() as i64)
+            .map(NaiveDateTime)
+    }
 }
 
 /// An instant in a time zone.
@@ -560,6 +587,34 @@ impl<Tz: TimeZone> DateTime<Tz> {
             .timestamp()
             .checked_sub(rhs)
             .map(|ts| DateTime::from_parts(ts, self.tz))
+    }
+    /// Adds calendar months, keeping the local clock time and clamping the day
+    /// to the end of the target month.
+    ///
+    /// `None` when the result is out of range, or when the local time at the
+    /// resulting date does not exist or is ambiguous (a daylight-saving gap or
+    /// fold), as in chrono.
+    pub fn checked_add_months(self, months: Months) -> Option<DateTime<Tz>> {
+        self.shift_months(months.as_u32() as i64)
+    }
+    /// Subtracts calendar months with the same rules as
+    /// [`DateTime::checked_add_months`].
+    pub fn checked_sub_months(self, months: Months) -> Option<DateTime<Tz>> {
+        self.shift_months(-(months.as_u32() as i64))
+    }
+    fn shift_months(self, months: i64) -> Option<DateTime<Tz>> {
+        let date = self.z.date().checked_add_months(months)?;
+        let time = self.z.time();
+        let local_secs = date.days_since_epoch() * 86_400 + time.secs_of_day() as i64;
+        let tz = self.tz.clone();
+        let make = move |off: crate::Offset| {
+            crate::Zoned::from_civil(date, time, off)
+                .map(|z| DateTime::from_parts(z.timestamp(), tz.clone()))
+        };
+        match self.tz.offsets_for_local(local_secs) {
+            (Some(a), Some(b)) if a == b => make(a),
+            _ => None,
+        }
     }
 }
 

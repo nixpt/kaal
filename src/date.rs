@@ -187,6 +187,35 @@ impl Date {
         Date::from_days_since_epoch(self.days_since_epoch().checked_add(days)?)
     }
 
+    /// Adds whole calendar months, keeping the day of the month or clamping it
+    /// to the last day of the target month (`2023-01-31` plus one month is
+    /// `2023-02-28`); `None` when the result leaves the supported years.
+    ///
+    /// ```
+    /// let d = kaal::Date::from_ymd(2024, 1, 31).unwrap();
+    /// assert_eq!(d.checked_add_months(1).unwrap().to_string(), "2024-02-29");
+    /// assert_eq!(d.checked_add_months(-1).unwrap().to_string(), "2023-12-31");
+    /// ```
+    pub fn checked_add_months(self, months: i64) -> Option<Date> {
+        let total = (self.year as i64)
+            .checked_mul(12)?
+            .checked_add(self.month as i64 - 1)?
+            .checked_add(months)?;
+        let year = total.div_euclid(12);
+        let month = total.rem_euclid(12) + 1;
+        if !(MIN_YEAR..=MAX_YEAR).contains(&year) {
+            return None;
+        }
+        let day = (self.day as i64).min(civil::days_in_month(year, month));
+        Some(Date::from_civil_unchecked(year, month, day))
+    }
+
+    /// Subtracts whole calendar months with the same clamping; `None` when the
+    /// result leaves the supported years.
+    pub fn checked_sub_months(self, months: i64) -> Option<Date> {
+        self.checked_add_months(months.checked_neg()?)
+    }
+
     /// The signed number of days from `other` to `self`.
     pub fn days_since(self, other: Date) -> i64 {
         self.days_since_epoch() - other.days_since_epoch()
@@ -379,6 +408,44 @@ mod tests {
         let d = Date::from_ymd(2024, 12, 31).unwrap();
         assert_eq!(Date::from_days_since_epoch(d.days_since_epoch()), Some(d));
         assert_eq!(d.checked_add_days(1), Date::from_ymd(2025, 1, 1));
+    }
+
+    #[test]
+    fn month_arithmetic() {
+        let jan31 = Date::from_ymd(2023, 1, 31).unwrap();
+        assert_eq!(jan31.checked_add_months(1), Date::from_ymd(2023, 2, 28));
+        assert_eq!(jan31.checked_add_months(2), Date::from_ymd(2023, 3, 31));
+        assert_eq!(
+            Date::from_ymd(2020, 1, 31).unwrap().checked_add_months(1),
+            Date::from_ymd(2020, 2, 29)
+        );
+        assert_eq!(
+            Date::from_ymd(2023, 3, 31).unwrap().checked_sub_months(1),
+            Date::from_ymd(2023, 2, 28)
+        );
+        assert_eq!(
+            Date::from_ymd(2023, 12, 31).unwrap().checked_add_months(1),
+            Date::from_ymd(2024, 1, 31)
+        );
+        assert_eq!(
+            Date::from_ymd(2023, 1, 15).unwrap().checked_add_months(-13),
+            Date::from_ymd(2021, 12, 15)
+        );
+        assert_eq!(jan31.checked_add_months(0), Some(jan31));
+        assert_eq!(jan31.checked_add_months(i64::MAX), None);
+        assert_eq!(jan31.checked_sub_months(i64::MIN), None);
+        assert_eq!(
+            Date::from_ymd(MAX_YEAR as i32, 12, 31)
+                .unwrap()
+                .checked_add_months(1),
+            None
+        );
+        assert_eq!(
+            Date::from_ymd(MIN_YEAR as i32, 1, 1)
+                .unwrap()
+                .checked_sub_months(1),
+            None
+        );
     }
 
     #[test]

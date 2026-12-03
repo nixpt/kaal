@@ -29,6 +29,25 @@ impl NaiveDateTime {
         self.time
     }
 
+    /// Adds whole calendar months to the date, keeping the time of day and
+    /// clamping the day to the last day of the target month; `None` when the
+    /// result leaves the supported years.
+    pub fn checked_add_months(self, months: i64) -> Option<NaiveDateTime> {
+        Some(NaiveDateTime {
+            date: self.date.checked_add_months(months)?,
+            time: self.time,
+        })
+    }
+
+    /// Subtracts whole calendar months with the same clamping; `None` when the
+    /// result leaves the supported years.
+    pub fn checked_sub_months(self, months: i64) -> Option<NaiveDateTime> {
+        Some(NaiveDateTime {
+            date: self.date.checked_sub_months(months)?,
+            time: self.time,
+        })
+    }
+
     /// Reads this date and time as UTC.
     pub fn and_utc(&self) -> Timestamp {
         let t = self.time;
@@ -69,4 +88,24 @@ impl Date {
 /// caller can reject a bad pattern before it looks at the value.
 pub fn validate_format(pattern: &str) -> Result<(), crate::FormatError> {
     Timestamp::UNIX_EPOCH.format(pattern).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn months_keep_the_time_of_day() {
+        let dt = NaiveDateTime::new(
+            Date::from_ymd(2020, 1, 31).unwrap(),
+            Time::from_hms_nano(23, 59, 59, 5).unwrap(),
+        );
+        let later = dt.checked_add_months(1).unwrap();
+        assert_eq!(later.date(), Date::from_ymd(2020, 2, 29).unwrap());
+        assert_eq!(later.time(), dt.time());
+        assert_eq!(
+            dt.checked_sub_months(1).unwrap().date(),
+            Date::from_ymd(2019, 12, 31).unwrap()
+        );
+    }
 }

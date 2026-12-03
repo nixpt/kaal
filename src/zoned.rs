@@ -44,6 +44,30 @@ impl Zoned {
         Zoned::new(self.ts, off)
     }
 
+    /// Adds whole calendar months in this offset, keeping the clock time and
+    /// clamping the day to the last day of the target month; `None` when the
+    /// result leaves the supported range.
+    ///
+    /// The offset is held fixed, so no daylight-saving transition is involved:
+    /// the local clock reading keeps its time of day.
+    pub fn checked_add_months(self, months: i64) -> Option<Zoned> {
+        Zoned::from_civil(
+            self.date().checked_add_months(months)?,
+            self.time(),
+            self.off,
+        )
+    }
+
+    /// Subtracts whole calendar months with the same clamping; `None` when the
+    /// result leaves the supported range.
+    pub fn checked_sub_months(self, months: i64) -> Option<Zoned> {
+        Zoned::from_civil(
+            self.date().checked_sub_months(months)?,
+            self.time(),
+            self.off,
+        )
+    }
+
     fn local_parts(&self) -> (i64, u32) {
         let local = self.ts.as_secs() + self.off.as_secs() as i64;
         (local.div_euclid(86_400), local.rem_euclid(86_400) as u32)
@@ -197,6 +221,19 @@ mod tests {
         let b: Zoned = "2020-01-01T11:00:00Z".parse().unwrap();
         assert_eq!(a, b);
         assert_ne!(a.offset(), b.offset());
+    }
+
+    #[test]
+    fn months_keep_local_time() {
+        let z: Zoned = "2020-01-31T23:30:00+01:00".parse().unwrap();
+        assert_eq!(
+            z.checked_add_months(1).unwrap().to_rfc3339(),
+            "2020-02-29T23:30:00+01:00"
+        );
+        assert_eq!(
+            z.checked_sub_months(1).unwrap().to_rfc3339(),
+            "2019-12-31T23:30:00+01:00"
+        );
     }
 
     #[test]
