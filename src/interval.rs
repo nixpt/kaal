@@ -150,7 +150,8 @@ impl Interval {
     }
 
     /// True when the two intervals share at least one instant. Intervals that
-    /// only touch at a boundary do not.
+    /// only touch at a boundary do not, and an empty interval intersects
+    /// nothing, matching [`Interval::intersection`].
     ///
     /// ```
     /// use kaal::{Interval, Span, Timestamp};
@@ -161,7 +162,10 @@ impl Interval {
     /// assert!(!a.intersects(b));
     /// ```
     pub fn intersects(&self, other: Interval) -> bool {
-        self.start < other.end && other.start < self.end
+        self.start < self.end
+            && other.start < other.end
+            && self.start < other.end
+            && other.start < self.end
     }
 
     /// The overlap of the two intervals; `None` when they are disjoint or only
@@ -209,7 +213,10 @@ impl Interval {
     /// assert_eq!(a.merge(b).unwrap().duration(), Span::hours(2));
     /// ```
     pub fn merge(self, other: Interval) -> Option<Interval> {
-        if self.intersects(other) || self.end == other.start || other.end == self.start {
+        if (self.start < other.end && other.start < self.end)
+            || self.end == other.start
+            || other.end == self.start
+        {
             Some(self.convex_hull(other))
         } else {
             None
@@ -410,6 +417,11 @@ mod tests {
         let c = Interval::new(at(19), at(30)).unwrap();
         assert!(!a.intersects(b));
         assert!(a.intersects(c));
+        // An empty interval shares no instant, even strictly inside another.
+        let e = Interval::new(at(15), at(15)).unwrap();
+        assert!(!a.intersects(e));
+        assert!(!e.intersects(a));
+        assert_eq!(a.intersection(e), None);
         assert_eq!(a.intersection(b), None);
         assert_eq!(
             a.intersection(c).unwrap(),
