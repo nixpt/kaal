@@ -5,15 +5,21 @@
 mod common;
 
 use chrono::TimeZone as _;
-use common::{cases, report, Rng};
+use common::{Rng, cases, report};
 use kaal::compat as k;
 use kaal::compat::TimeZone as _;
 
 /// chrono re-reads `TZ` at most once a second, so give it time to notice a change.
 fn set_tz(value: Option<&str>) {
-    match value {
-        Some(v) => std::env::set_var("TZ", v),
-        None => std::env::remove_var("TZ"),
+    // SAFETY: edition 2024 makes environment mutation unsafe because another
+    // thread could read it concurrently. This test binary holds a single
+    // `#[test]`, and kaal reads `TZ` only from the calling thread, so nothing
+    // else touches the environment while it is changed here.
+    unsafe {
+        match value {
+            Some(v) => std::env::set_var("TZ", v),
+            None => std::env::remove_var("TZ"),
+        }
     }
     std::thread::sleep(std::time::Duration::from_millis(1150));
 }

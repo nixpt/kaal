@@ -1,0 +1,12 @@
+# cargo-deny configuration. CI runs `cargo deny check advisories`.
+#
+# chrono is a dev-dependency only: the differential tests use it as the
+# reference implementation to compare kaal against, and nothing kaal ships
+# links it. RUSTSEC-2026-0543 (unmaintained) is informational and has no
+# patched version, so there is nothing to upgrade to; removing chrono would
+# remove the comparison that justifies kaal's byte-for-byte compatibility.
+[advisories]
+unmaintained = "workspace"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "dev-dependency, the differential tests' reference implementation; informational advisory, no patched version" },
+]

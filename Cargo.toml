@@ -1,8 +1,8 @@
 [package]
 name = "kaal"
-version = "0.2.1"
-edition = "2021"
-rust-version = "1.74"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
 description = "Std-only time library: UTC instants, spans, civil dates, fixed offsets, RFC 3339, strftime, local time from TZif."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nixpt/kaal"

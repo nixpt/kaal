@@ -90,11 +90,7 @@ impl PosixRule {
         } else {
             !(secs >= end && secs < start)
         };
-        if in_dst {
-            dst.offset
-        } else {
-            self.std_offset
-        }
+        if in_dst { dst.offset } else { self.std_offset }
     }
 
     fn parse(s: &str) -> Result<PosixRule, TzError> {

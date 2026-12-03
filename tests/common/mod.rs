@@ -28,6 +28,10 @@ impl Rng {
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len() as u64) as usize]
     }
+    /// Pick a `&str` out of a slice of string slices.
+    pub fn pick_str<'a>(&mut self, items: &'a [&'a str]) -> &'a str {
+        items[self.below(items.len() as u64) as usize]
+    }
 }
 
 /// Number of cases per test; override with `KAAL_DIFF_CASES`.
