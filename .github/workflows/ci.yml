@@ -14,17 +14,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: x86_64-unknown-none
       - run: cargo clippy --all-features --all-targets -- -D warnings
       - run: cargo test --all-features
       - run: cargo test --no-default-features
       - run: cargo doc --all-features --no-deps
+      # no_std for real: a target with no std at all, with and without serde.
+      - run: cargo build --no-default-features --target x86_64-unknown-none
+      - run: cargo build --no-default-features --features serde --target x86_64-unknown-none
   msrv:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85.0
+        with:
+          targets: x86_64-unknown-none
       # The suite, not just the library: an MSRV bump usually breaks test code first.
       - run: cargo test --all-features
+      - run: cargo build --no-default-features --target x86_64-unknown-none
   deny:
     runs-on: ubuntu-latest
     steps:

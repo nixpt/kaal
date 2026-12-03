@@ -1,5 +1,6 @@
 //! Tests of the native API against fixed vectors (no chrono involved).
 
+#[cfg(feature = "std")]
 use kaal::tz::TimeZoneData;
 use kaal::{Offset, SecondsFormat, Span, Timestamp, Zoned};
 
@@ -138,6 +139,7 @@ fn strftime_native() {
 }
 
 /// Reads real zone files from the system when present, and checks well-known instants.
+#[cfg(feature = "std")]
 #[test]
 fn system_tzif_files() {
     let cases: &[(&str, &str, i32)] = &[
@@ -167,12 +169,14 @@ fn system_tzif_files() {
     }
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn local_is_utc_without_a_zone() {
     let t = Timestamp::from_secs(0).unwrap();
     let _ = kaal::tz::local_offset(t); // must not panic whatever the host has
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn system_time_saturates_on_the_right_side() {
     use std::time::{Duration, UNIX_EPOCH};

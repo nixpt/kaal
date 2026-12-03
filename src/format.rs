@@ -8,6 +8,7 @@
 
 use crate::Offset;
 use crate::date::{Date, Time};
+use crate::heap::*;
 use core::fmt::{self, Write};
 
 #[derive(Default)]

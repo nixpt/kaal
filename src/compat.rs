@@ -6,6 +6,7 @@
 //! naive date-times, `parse_from_str`, month arithmetic, rounding, RFC 2822.
 
 use crate::date::Date;
+use crate::heap::*;
 use crate::{Offset, Span, Timestamp, Zoned};
 use core::borrow::Borrow;
 use core::cmp::Ordering;
@@ -327,6 +328,7 @@ pub struct Utc;
 
 impl Utc {
     /// The current time.
+    #[cfg(feature = "std")]
     pub fn now() -> DateTime<Utc> {
         DateTime::from_parts(Timestamp::now(), Utc)
     }
@@ -343,9 +345,11 @@ impl fmt::Debug for Utc {
 }
 
 /// The system's local zone, from `TZ` or `/etc/localtime`.
+#[cfg(feature = "std")]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Local;
 
+#[cfg(feature = "std")]
 impl Local {
     /// The current time.
     pub fn now() -> DateTime<Local> {
@@ -433,6 +437,7 @@ impl TimeZone for FixedOffset {
         (Some(self.0), Some(self.0))
     }
 }
+#[cfg(feature = "std")]
 impl TimeZone for Local {
     fn offset_for(&self, ts: Timestamp) -> Offset {
         crate::tz::local_offset(ts)
@@ -800,16 +805,19 @@ impl From<DateTime<Utc>> for Timestamp {
         dt.z.timestamp()
     }
 }
+#[cfg(feature = "std")]
 impl From<std::time::SystemTime> for DateTime<Utc> {
     fn from(t: std::time::SystemTime) -> DateTime<Utc> {
         DateTime::from_parts(Timestamp::from(t), Utc)
     }
 }
+#[cfg(feature = "std")]
 impl From<std::time::SystemTime> for DateTime<Local> {
     fn from(t: std::time::SystemTime) -> DateTime<Local> {
         DateTime::from_parts(Timestamp::from(t), Local)
     }
 }
+#[cfg(feature = "std")]
 impl<Tz: TimeZone> From<DateTime<Tz>> for std::time::SystemTime {
     fn from(dt: DateTime<Tz>) -> std::time::SystemTime {
         let nanos = dt.z.timestamp().total_nanos();
@@ -836,11 +844,13 @@ impl From<DateTime<Utc>> for DateTime<FixedOffset> {
         dt.with_timezone(&FixedOffset(Offset::UTC))
     }
 }
+#[cfg(feature = "std")]
 impl From<DateTime<Utc>> for DateTime<Local> {
     fn from(dt: DateTime<Utc>) -> DateTime<Local> {
         dt.with_timezone(&Local)
     }
 }
+#[cfg(feature = "std")]
 impl From<DateTime<Local>> for DateTime<Utc> {
     fn from(dt: DateTime<Local>) -> DateTime<Utc> {
         dt.to_utc()
@@ -863,6 +873,7 @@ impl FromStr for DateTime<Utc> {
         s.parse::<DateTime<FixedOffset>>().map(|dt| dt.to_utc())
     }
 }
+#[cfg(feature = "std")]
 impl FromStr for DateTime<Local> {
     type Err = ParseError;
     fn from_str(s: &str) -> Result<DateTime<Local>, ParseError> {
@@ -898,7 +909,7 @@ impl<'de> ::serde::Deserialize<'de> for DateTime<Utc> {
         Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Utc))
     }
 }
-#[cfg(feature = "serde")]
+#[cfg(all(feature = "serde", feature = "std"))]
 impl<'de> ::serde::Deserialize<'de> for DateTime<Local> {
     fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<DateTime<Local>, D::Error> {
         Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Local))

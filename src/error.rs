@@ -51,10 +51,10 @@ impl fmt::Display for ParseError {
     }
 }
 
-impl std::error::Error for ParseError {}
+impl core::error::Error for ParseError {}
 
 /// A span does not fit the target type (for example a negative span into
-/// [`std::time::Duration`]).
+/// `std::time::Duration`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OutOfRangeError(pub(crate) ());
 
@@ -64,7 +64,7 @@ impl fmt::Display for OutOfRangeError {
     }
 }
 
-impl std::error::Error for OutOfRangeError {}
+impl core::error::Error for OutOfRangeError {}
 
 /// A strftime pattern is unsupported or needs a field the value does not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,4 +76,4 @@ impl fmt::Display for FormatError {
     }
 }
 
-impl std::error::Error for FormatError {}
+impl core::error::Error for FormatError {}

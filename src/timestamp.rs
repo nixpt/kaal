@@ -2,6 +2,7 @@ use crate::Offset;
 use crate::civil;
 use crate::date::{MAX_YEAR, MIN_YEAR};
 use crate::error::ParseError;
+use crate::heap::*;
 use crate::rfc3339::SecondsFormat;
 use crate::span::Span;
 use crate::zoned::Zoned;
@@ -73,6 +74,7 @@ impl Timestamp {
     }
 
     /// The current time.
+    #[cfg(feature = "std")]
     pub fn now() -> Timestamp {
         match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => Timestamp {
@@ -201,6 +203,7 @@ impl SubAssign<Span> for Timestamp {
     }
 }
 
+#[cfg(feature = "std")]
 impl From<std::time::SystemTime> for Timestamp {
     /// Converts, saturating at [`Timestamp::MAX`] or [`Timestamp::MIN`] when the
     /// system time lies beyond the supported range on that side.

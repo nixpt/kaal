@@ -1,3 +1,4 @@
+#[cfg(feature = "std")]
 use crate::error::OutOfRangeError;
 use core::fmt;
 use core::iter::Sum;
@@ -197,11 +198,13 @@ impl Span {
         Span::from_total_nanos(self.nanos / unit * unit)
     }
 
-    /// Converts from [`std::time::Duration`]; fails above [`Span::MAX`].
+    /// Converts from `std::time::Duration`; fails above [`Span::MAX`].
+    #[cfg(feature = "std")]
     pub fn from_std(d: std::time::Duration) -> Result<Span, OutOfRangeError> {
         Span::from_total_nanos(d.as_nanos() as i128).ok_or(OutOfRangeError(()))
     }
-    /// Converts to [`std::time::Duration`]; fails for negative spans.
+    /// Converts to `std::time::Duration`; fails for negative spans.
+    #[cfg(feature = "std")]
     pub fn to_std(&self) -> Result<std::time::Duration, OutOfRangeError> {
         if self.nanos < 0 {
             return Err(OutOfRangeError(()));
@@ -337,6 +340,7 @@ mod tests {
         assert!(Span::MAX.checked_add(Span::nanoseconds(1)).is_none());
     }
 
+    #[cfg(feature = "std")]
     #[test]
     fn std_conversions() {
         let d = std::time::Duration::new(5, 7);

@@ -1,8 +1,14 @@
 //! # kaal
 //!
-//! A std-only time library: UTC instants, signed spans, civil dates, fixed
-//! offsets, RFC 3339, a strftime subset and local time read from the system
+//! A time library: UTC instants, signed spans, civil dates, fixed offsets,
+//! RFC 3339, RFC 2822, a strftime subset and local time read from the system
 //! TZif database. No `unsafe`, no bundled time-zone data.
+//!
+//! The crate builds as `no_std` with `alloc`. The `std` feature, on by default,
+//! adds the `tz` module and `compat::Local`, `Timestamp::now`, the
+//! `std::time::SystemTime` and `std::time::Duration` conversions, and the
+//! `Local` serde impl. With `default-features = false` nothing reads the clock,
+//! the environment or the filesystem.
 //!
 //! The output and parsing rules follow chrono 0.4 byte for byte, so values
 //! written by chrono read back identically and the other way round. The
@@ -45,7 +51,7 @@
 //! * `to_rfc2822` panics outside years 0 to 9999, where chrono's formatter
 //!   panics too; there is no non-panicking form.
 //! * Local time comes from `TZ` or `/etc/localtime` and is re-read when `TZ`
-//!   changes. [`tz::TimeZoneData`] reads TZif files and POSIX rules by name or
+//!   changes. `tz::TimeZoneData` reads TZif files and POSIX rules by name or
 //!   from bytes, but there is no bundled database. A `TZ` name that cannot be
 //!   found means UTC, as in glibc; chrono guesses a fixed offset instead.
 //!
@@ -61,8 +67,18 @@
 //! the date and time, next to other fields it must agree with them, and
 //! `Date::parse_from_str` still needs a date from the other fields.
 
+#![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+
+/// Heap items a `no_std` build cannot get from the prelude.
+pub(crate) mod heap {
+    pub(crate) use ::alloc::string::{String, ToString};
+    pub(crate) use ::alloc::vec;
+    pub(crate) use ::alloc::vec::Vec;
+}
 
 mod civil;
 pub mod compat;
@@ -79,6 +95,7 @@ pub mod serde;
 mod span;
 mod strptime;
 mod timestamp;
+#[cfg(feature = "std")]
 pub mod tz;
 mod zoned;
 

@@ -750,6 +750,7 @@ fn same_span(c: chrono::TimeDelta, s: kaal::Span, tag: &str) {
     assert_eq!(c.is_zero(), s.is_zero(), "{tag}");
     assert_eq!(c < chrono::TimeDelta::zero(), s.is_negative(), "{tag}");
     assert_eq!(c.abs().to_string(), s.abs().to_string(), "{tag}");
+    #[cfg(feature = "std")]
     assert_eq!(c.to_std().ok(), s.to_std().ok(), "to_std {tag}");
 }
 
@@ -831,12 +832,16 @@ fn span_arithmetic_and_conversions_match() {
             same_span(small_c / f, small_k / f, &format!("div {f} {tag}"));
         }
         // std conversions
-        let std = std::time::Duration::new(r.next() >> r.below(60), r.below(1_000_000_000) as u32);
-        let cs = chrono::TimeDelta::from_std(std).ok();
-        let ks = kaal::Span::from_std(std).ok();
-        assert_eq!(cs.is_some(), ks.is_some(), "from_std {std:?}");
-        if let (Some(c), Some(s)) = (cs, ks) {
-            same_span(c, s, &format!("from_std {std:?}"));
+        #[cfg(feature = "std")]
+        {
+            let std =
+                std::time::Duration::new(r.next() >> r.below(60), r.below(1_000_000_000) as u32);
+            let cs = chrono::TimeDelta::from_std(std).ok();
+            let ks = kaal::Span::from_std(std).ok();
+            assert_eq!(cs.is_some(), ks.is_some(), "from_std {std:?}");
+            if let (Some(c), Some(s)) = (cs, ks) {
+                same_span(c, s, &format!("from_std {std:?}"));
+            }
         }
     }
     report("span_arithmetic", n * 9);

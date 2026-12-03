@@ -17,7 +17,10 @@ the day to the end of the target month as chrono does
   `SecondsFormat`, `NaiveDate`, `Months`, `Local`) so a migration mostly changes a
   `use` line
 
-No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
+Builds as `no_std` with `alloc`: the default `std` feature adds local time from
+`TZ`/`/etc/localtime`, `now`, the `SystemTime`/`Duration` conversions and
+`compat::Local`, and turning it off removes every clock, environment and file
+access. No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
 
 ## Tests
 

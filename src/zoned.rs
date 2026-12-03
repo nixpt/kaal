@@ -1,6 +1,7 @@
 use crate::date::{Date, Time, Weekday};
 use crate::error::{FormatError, ParseError};
 use crate::format::{self, Fields};
+use crate::heap::*;
 use crate::rfc2822;
 use crate::rfc3339::{self, SecondsFormat};
 use crate::{Offset, Timestamp};

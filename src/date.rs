@@ -1,5 +1,6 @@
 use crate::civil;
 use crate::error::ParseError;
+use crate::heap::*;
 use core::fmt;
 use core::str::FromStr;
 
