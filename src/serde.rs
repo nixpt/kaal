@@ -5,11 +5,16 @@
 //!   offset, exactly as chrono does.
 //! * [`Date`] serializes as `YYYY-MM-DD`; [`Span`] as the tuple
 //!   `(secs, nanos)` with floor semantics.
+//! * [`Interval`] serializes as a map with `start` and `end` instants;
+//!   [`Timeline`] as an array of those in canonical order. Deserialization
+//!   rejects empty, unsorted, overlapping or touching timeline segments.
 //! * [`ts_seconds`] and friends are `#[serde(with = "...")]` modules that store an
 //!   instant as an integer, like `chrono::serde::ts_seconds`.
 
-use crate::{Date, Span, Timestamp, Zoned};
+use crate::{Date, Interval, Span, Timeline, Timestamp, Zoned};
 use ::alloc::format;
+use ::alloc::vec::Vec;
+use ::serde::ser::{SerializeSeq, SerializeStruct};
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use core::fmt;
 use core::marker::PhantomData;
@@ -43,6 +48,141 @@ macro_rules! string_form {
 string_form!(Timestamp, "an RFC 3339 formatted date and time string");
 string_form!(Zoned, "an RFC 3339 formatted date and time string");
 string_form!(Date, "a formatted date string");
+
+/// The fields of a serialized [`Interval`], in output order.
+const INTERVAL_FIELDS: &[&str] = &["start", "end"];
+
+impl Serialize for Interval {
+    /// Serializes as a map with `start` and `end`, both RFC 3339 instants.
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_struct("Interval", INTERVAL_FIELDS.len())?;
+        out.serialize_field("start", &self.start())?;
+        out.serialize_field("end", &self.end())?;
+        out.end()
+    }
+}
+
+/// The field names of a serialized [`Interval`].
+enum IntervalField {
+    Start,
+    End,
+}
+
+impl<'de> Deserialize<'de> for IntervalField {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<IntervalField, D::Error> {
+        struct V;
+        impl de::Visitor<'_> for V {
+            type Value = IntervalField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an Interval field")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<IntervalField, E> {
+                match v {
+                    "start" => Ok(IntervalField::Start),
+                    "end" => Ok(IntervalField::End),
+                    _ => Err(E::unknown_field(v, INTERVAL_FIELDS)),
+                }
+            }
+        }
+        d.deserialize_identifier(V)
+    }
+}
+
+impl<'de> Deserialize<'de> for Interval {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Interval, D::Error> {
+        struct V;
+
+        fn build<E: de::Error>(start: Timestamp, end: Timestamp) -> Result<Interval, E> {
+            Interval::new(start, end)
+                .ok_or_else(|| E::custom("interval start must not be after end"))
+        }
+
+        impl<'de> de::Visitor<'de> for V {
+            type Value = Interval;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an Interval with start and end")
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Interval, A::Error> {
+                let start = seq
+                    .next_element()?
+                    .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+                let end = seq
+                    .next_element()?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                build(start, end)
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Interval, A::Error> {
+                let mut start = None;
+                let mut end = None;
+                while let Some(field) = map.next_key::<IntervalField>()? {
+                    match field {
+                        IntervalField::Start => {
+                            if start.replace(map.next_value()?).is_some() {
+                                return Err(de::Error::duplicate_field("start"));
+                            }
+                        }
+                        IntervalField::End => {
+                            if end.replace(map.next_value()?).is_some() {
+                                return Err(de::Error::duplicate_field("end"));
+                            }
+                        }
+                    }
+                }
+                let start = start.ok_or_else(|| de::Error::missing_field("start"))?;
+                let end = end.ok_or_else(|| de::Error::missing_field("end"))?;
+                build(start, end)
+            }
+        }
+
+        d.deserialize_struct("Interval", INTERVAL_FIELDS, V)
+    }
+}
+
+impl Serialize for Timeline {
+    /// Serializes as an array of `{start, end}` objects in canonical order.
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_seq(Some(self.segment_count()))?;
+        for segment in self.segments() {
+            out.serialize_element(&segment)?;
+        }
+        out.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Timeline {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Timeline, D::Error> {
+        struct V;
+        impl<'de> de::Visitor<'de> for V {
+            type Value = Timeline;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an array of sorted, disjoint intervals")
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Timeline, A::Error> {
+                let mut segments: Vec<Interval> = Vec::new();
+                while let Some(segment) = seq.next_element::<Interval>()? {
+                    if segment.is_empty() {
+                        return Err(de::Error::custom("timeline segments must not be empty"));
+                    }
+                    if let Some(previous) = segments.last() {
+                        if segment.start() <= previous.end() {
+                            return Err(de::Error::custom(
+                                "timeline segments must be sorted and must not overlap or touch",
+                            ));
+                        }
+                    }
+                    segments.push(segment);
+                }
+                Ok(Timeline::from_canonical_segments(segments))
+            }
+        }
+        d.deserialize_seq(V)
+    }
+}
 
 impl Serialize for Span {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
