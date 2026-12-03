@@ -4,6 +4,8 @@
 most programs use, with a `no_std` mode for the rest.
 
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
+- other calendar systems through `calendar`: Julian, Thai Buddhist, Minguo,
+Japanese eras, and Bikram Sambat (BS 1975-2100)
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
 - RFC 2822 formatting and parsing (`to_rfc2822`, `parse_rfc2822`), obsolete
 zones and comments included
