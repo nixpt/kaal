@@ -81,8 +81,10 @@
 //! * Rounding ([`Span`], [`Timestamp`], [`Zoned`], [`NaiveDateTime`], [`Date`]
 //!   and the compat `DateTime`) measures from the Unix epoch, halves away from
 //!   zero and truncates toward it. A [`Date`] rounds its midnight and returns
-//!   `None` when the unit leaves a time of day behind. chrono 0.4.45 no longer
-//!   exports these methods, so the rules are the last published ones.
+//!   `None` when the unit leaves a time of day behind. The method names follow
+//!   chrono's `DurationRound`, but the rules are kaal's own: a negative unit is
+//!   used as its magnitude, and the result is an `Option` where chrono returns
+//!   a `Result`.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second

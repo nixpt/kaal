@@ -2,8 +2,8 @@
 //! `use` line: `Utc`, `Local`, `FixedOffset`, `DateTime<Tz>`, `NaiveDate`,
 //! `Duration`, `SecondsFormat`, `Datelike`, `Timelike`, `TimeZone`.
 //!
-//! Output, parsing and serde forms are the same as chrono's. Not provided:
-//! naive date-times, `parse_from_str`, month arithmetic, rounding.
+//! Output, parsing and serde forms are the same as chrono's, apart from the
+//! differences listed in the crate docs.
 
 use crate::date::Date;
 use crate::heap::*;
