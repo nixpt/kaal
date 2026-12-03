@@ -18,13 +18,17 @@
 //! ```
 //!
 //! Supported: [`Julian`], [`Buddhist`] (Thai Buddhist Era), [`Minguo`]
-//! (Republic of China), [`JapaneseEra`] (Taishō to Reiwa) and [`BikramSambat`]
+//! (Republic of China), [`JapaneseEra`] (Taishō to Reiwa), [`BikramSambat`]
 //! (Nepal, BS 1975 to 2100), the tabular [`Islamic`] calendar in its civil and
-//! astronomical epochs, and the Persian Solar Hijri calendar under the 33-year
-//! arithmetic rule. Lunar and observational calendars (Hebrew, Chinese) are not
-//! covered, because they need data this crate does not carry.
+//! astronomical epochs, the Persian Solar Hijri calendar under the 33-year
+//! arithmetic rule, and the Chinese lunisolar calendar (1901 to 2100, with leap
+//! months). The Hebrew calendar is not covered, because it needs data this
+//! crate does not carry.
 
 mod bikram_sambat_data;
+mod chinese;
+
+pub use chinese::Chinese;
 
 use crate::Date;
 use crate::error::ParseError;

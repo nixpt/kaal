@@ -6,8 +6,9 @@ most programs use, with a `no_std` mode for the rest.
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
 - other calendar systems through `calendar`: Julian, Thai Buddhist, Minguo,
 Japanese eras, Bikram Sambat (BS 1975-2100, month names and Devanagari parsing),
-tabular Islamic (civil and astronomical epochs) and Persian Solar Hijri under the
-33-year arithmetic rule
+tabular Islamic (civil and astronomical epochs), Persian Solar Hijri under the
+33-year arithmetic rule, and the Chinese lunisolar calendar (1901-2100, with
+leap months)
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
 - RFC 2822 formatting and parsing (`to_rfc2822`, `parse_rfc2822`), obsolete
 zones and comments included
