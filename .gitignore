@@ -7,3 +7,5 @@ Cargo.lock
 AGENTS.md
 CLAUDE.md
 STATE.md
+# agent worktrees live inside the repo
+.jagent/worktrees/
