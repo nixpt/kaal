@@ -44,6 +44,13 @@ fn compare_offsets(tag: &str, secs: i64, n: &mut u64) {
 
 #[test]
 fn local_matches_chrono_for_many_zones() {
+    // Reads the system TZ database for a dozen zones and re-reads `TZ` with
+    // 1.15 s sleeps between changes: about 23 s. Opt in with KAAL_SLOW_TESTS=1,
+    // which CI does.
+    if std::env::var_os("KAAL_SLOW_TESTS").is_none() {
+        eprintln!("skipping: set KAAL_SLOW_TESTS=1 to run the TZ database comparison");
+        return;
+    }
     let named = [
         "UTC",
         "Europe/Berlin",

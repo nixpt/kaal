@@ -9,6 +9,8 @@ env:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      KAAL_SLOW_TESTS: 1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -20,6 +22,8 @@ jobs:
       - run: cargo doc --all-features --no-deps
   msrv:
     runs-on: ubuntu-latest
+    env:
+      KAAL_SLOW_TESTS: 1
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85.0
