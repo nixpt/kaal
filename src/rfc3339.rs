@@ -90,7 +90,7 @@ fn digit(b: &[u8], i: usize) -> Result<i64, ParseError> {
 }
 
 /// 1 to 9 digits of fraction, scaled to nanoseconds; digits past the ninth are skipped.
-fn scan_nanosecond(s: &str) -> Result<(&str, u32), ParseError> {
+pub(crate) fn scan_nanosecond(s: &str) -> Result<(&str, u32), ParseError> {
     let bytes = s.as_bytes();
     if bytes.is_empty() {
         return Err(ParseError::TOO_SHORT);
@@ -116,9 +116,15 @@ fn scan_nanosecond(s: &str) -> Result<(&str, u32), ParseError> {
 }
 
 /// `Z`, `z`, or a signed `HH:MM` (also with U+2212 as the minus). Seconds east.
-fn scan_offset(mut s: &str, relaxed_colon: bool) -> Result<(&str, i32), ParseError> {
-    if let Some(&(b'Z' | b'z')) = s.as_bytes().first() {
-        return Ok((&s[1..], 0));
+pub(crate) fn scan_offset(
+    mut s: &str,
+    relaxed_colon: bool,
+    allow_zulu: bool,
+) -> Result<(&str, i32), ParseError> {
+    if allow_zulu {
+        if let Some(&(b'Z' | b'z')) = s.as_bytes().first() {
+            return Ok((&s[1..], 0));
+        }
     }
     let negative = match s.chars().next() {
         Some('+') => {
@@ -212,7 +218,7 @@ pub(crate) fn parse(s: &str) -> Result<Zoned, ParseError> {
     if hour >= 24 || min >= 60 || sec >= 60 {
         return Err(ParseError::OUT_OF_RANGE);
     }
-    let (rest, off) = scan_offset(rest, false)?;
+    let (rest, off) = scan_offset(rest, false, true)?;
     if !rest.is_empty() {
         return Err(ParseError::TOO_LONG);
     }
@@ -224,7 +230,7 @@ pub(crate) fn parse(s: &str) -> Result<Zoned, ParseError> {
 }
 
 /// `min..=max` ASCII digits (a longer run stops at `max`); overflow of `i64` is out of range.
-fn number(s: &str, min: usize, max: usize) -> Result<(&str, i64), ParseError> {
+pub(crate) fn number(s: &str, min: usize, max: usize) -> Result<(&str, i64), ParseError> {
     let b = s.as_bytes();
     if b.len() < min {
         return Err(ParseError::TOO_SHORT);
@@ -307,7 +313,7 @@ pub(crate) fn parse_relaxed(input: &str) -> Result<Zoned, ParseError> {
         s = &s[3..];
         0
     } else {
-        let (r, v) = scan_offset(s, true)?;
+        let (r, v) = scan_offset(s, true, true)?;
         s = r;
         v
     };

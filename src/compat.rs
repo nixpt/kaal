@@ -127,6 +127,10 @@ impl NaiveDate {
     pub fn from_ymd(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).expect("invalid or out-of-range date")
     }
+    /// Parses by a strptime-style format; see [`Date::parse_from_str`].
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<NaiveDate, ParseError> {
+        Date::parse_from_str(s, fmt).map(NaiveDate)
+    }
     /// The next day.
     pub fn succ_opt(&self) -> Option<NaiveDate> {
         self.0.checked_add_days(1).map(NaiveDate)
@@ -157,6 +161,43 @@ impl NaiveDate {
     /// The kaal date.
     pub fn into_date(self) -> Date {
         self.0
+    }
+}
+
+impl Add<Duration> for NaiveDate {
+    type Output = NaiveDate;
+    /// Adds whole days (the sub-day part is dropped). Panics when the result is out of range.
+    fn add(self, rhs: Duration) -> NaiveDate {
+        self.checked_add_signed(rhs)
+            .expect("`NaiveDate + TimeDelta` overflowed")
+    }
+}
+
+impl Sub<Duration> for NaiveDate {
+    type Output = NaiveDate;
+    /// Subtracts whole days (the sub-day part is dropped). Panics when the result is out of range.
+    fn sub(self, rhs: Duration) -> NaiveDate {
+        self.checked_sub_signed(rhs)
+            .expect("`NaiveDate - TimeDelta` overflowed")
+    }
+}
+
+impl AddAssign<Duration> for NaiveDate {
+    fn add_assign(&mut self, rhs: Duration) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign<Duration> for NaiveDate {
+    fn sub_assign(&mut self, rhs: Duration) {
+        *self = *self - rhs;
+    }
+}
+
+impl Sub<NaiveDate> for NaiveDate {
+    type Output = Duration;
+    fn sub(self, rhs: NaiveDate) -> Duration {
+        self.signed_duration_since(rhs)
     }
 }
 
@@ -385,6 +426,25 @@ impl TimeZone for Local {
     }
     fn offsets_for_local(&self, local_secs: i64) -> (Option<Offset>, Option<Offset>) {
         crate::tz::local().offsets_for_local(local_secs)
+    }
+}
+
+/// A date and a time of day with no zone.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct NaiveDateTime(crate::NaiveDateTime);
+
+impl NaiveDateTime {
+    /// Parses by a strptime-style format; see [`crate::NaiveDateTime::parse_from_str`].
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<NaiveDateTime, ParseError> {
+        crate::NaiveDateTime::parse_from_str(s, fmt).map(NaiveDateTime)
+    }
+    /// The date part.
+    pub fn date(&self) -> NaiveDate {
+        NaiveDate(self.0.date())
+    }
+    /// Reads this date and time as UTC.
+    pub fn and_utc(&self) -> DateTime<Utc> {
+        DateTime::from_parts(self.0.and_utc(), Utc)
     }
 }
 

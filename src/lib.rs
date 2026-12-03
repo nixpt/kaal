@@ -29,10 +29,28 @@
 //!   unpadded fields, spaces between components, `UTC`, offsets without a
 //!   colon and signed years outside 0..=9999. `parse_rfc3339` is the strict
 //!   form, as chrono's `parse_from_rfc3339`.
-//! * Not provided: naive date-times, `parse_from_str`, month arithmetic,
-//!   rounding and RFC 2822.
+//! * Not provided: month arithmetic, rounding and RFC 2822.
+//! * `parse_from_str` supports the specifiers listed under
+//!   [strptime](#strptime); the others fail with an error that
+//!   [`ParseError::is_unsupported_specifier`] recognises. A leap second
+//!   (`:60`) carries into the next second, so a [`NaiveDateTime`] never holds
+//!   one; on the last second of the last supported day the carry is out of
+//!   range, where chrono accepts it.
+//! * `validate_format` and `format` reject `%#z`, which chrono tokenizes but
+//!   then fails to write (its `to_string` panics).
 //! * Local time comes from `TZ` or `/etc/localtime` and is re-read when `TZ`
-//!   changes; there is no `chrono-tz`-style named zone API.
+//!   changes. [`tz::TimeZoneData`] reads TZif files and POSIX rules by name or
+//!   from bytes, but there is no bundled database. A `TZ` name that cannot be
+//!   found means UTC, as in glibc; chrono guesses a fixed offset instead.
+//!
+//! ## strptime
+//!
+//! `Date::parse_from_str`, `NaiveDateTime::parse_from_str` and their
+//! [`compat`] counterparts follow chrono's rules (field widths, padding,
+//! whitespace, consistency checks and the error for each failure). Supported:
+//! `%Y %y %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f %.9f %3f %6f %9f %b %h
+//! %B %a %A %j %p %P %z %:z %::z %:::z %Z %n %t %%` and the composites `%D %F %R %T %X
+//! %c %x %r %v`. An offset (`%z`) is checked but a naive result drops it.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -42,17 +60,20 @@ pub mod compat;
 mod date;
 mod error;
 mod format;
+mod naive;
 mod offset;
 mod rfc3339;
 #[cfg(feature = "serde")]
 pub mod serde;
 mod span;
+mod strptime;
 mod timestamp;
 pub mod tz;
 mod zoned;
 
 pub use date::{Date, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError};
+pub use naive::{validate_format, NaiveDateTime};
 pub use offset::Offset;
 pub use rfc3339::SecondsFormat;
 pub use span::Span;

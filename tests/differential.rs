@@ -936,6 +936,39 @@ fn naive_date_matches() {
             c.pred_opt().map(|d| d.to_string()),
             kd.pred_opt().map(|d| d.to_string())
         );
+        // Operators with a duration: only whole days count, out of range is a panic in both.
+        let secs = match r.below(3) {
+            0 => r.range(-100_000_000_000, 100_000_000_000),
+            1 => r.range(-40_000, 40_000) * 86_400 + r.range(-86_399, 86_399),
+            _ => r.range(-20_000_000, 20_000_000),
+        };
+        if let (Some(cdur), Some(kdur)) = (
+            chrono::TimeDelta::try_seconds(secs),
+            kaal::Span::try_seconds(secs),
+        ) {
+            assert_eq!(
+                c.checked_add_signed(cdur).map(|d| d.to_string()),
+                kd.checked_add_signed(kdur).map(|d| d.to_string()),
+                "{c} + {secs}s"
+            );
+            if let Some(sum) = c.checked_add_signed(cdur) {
+                assert_eq!((kd + kdur).to_string(), sum.to_string());
+            }
+            if let Some(diff) = c.checked_sub_signed(cdur) {
+                assert_eq!((kd - kdur).to_string(), diff.to_string());
+                let mut ka = kd;
+                ka -= kdur;
+                assert_eq!(ka.to_string(), diff.to_string());
+            }
+        }
+        if let Some(other) = chrono::NaiveDate::from_ymd_opt(y.rem_euclid(5000), 6, 15) {
+            let kother = k::NaiveDate::from_ymd(y.rem_euclid(5000), 6, 15);
+            let (cd, kdd) = (c - other, kd - kother);
+            assert_eq!(
+                (cd.num_days(), cd.num_seconds()),
+                (kdd.num_days(), kdd.num_seconds())
+            );
+        }
         let s = c.to_string();
         assert_eq!(
             s.parse::<chrono::NaiveDate>().unwrap().to_string(),
