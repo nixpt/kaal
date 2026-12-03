@@ -8,7 +8,11 @@
 //! adds the `tz` module and `compat::Local`, `Timestamp::now`, the
 //! `std::time::SystemTime` and `std::time::Duration` conversions, and the
 //! `Local` serde impl. With `default-features = false` nothing reads the clock,
-//! the environment or the filesystem.
+//! the environment or the filesystem. The `rand` feature implements
+//! `rand::distr::Distribution` for [`Timestamp`], [`Date`] and
+//! [`NaiveDateTime`], so `rng.random()` yields values in their supported ranges
+//! and `rng.random_range(..)` samples bounded `Timestamp`s, `Date`s and
+//! `NaiveDateTime`s; see the `random` module.
 //!
 //! The output and parsing rules follow chrono 0.4 byte for byte, so values
 //! written by chrono read back identically and the other way round. The
@@ -157,6 +161,8 @@ mod format;
 mod months;
 mod naive;
 mod offset;
+#[cfg(feature = "rand")]
+pub mod random;
 mod rfc2822;
 mod rfc3339;
 #[cfg(feature = "serde")]
