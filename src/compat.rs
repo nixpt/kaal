@@ -3,7 +3,7 @@
 //! `Duration`, `SecondsFormat`, `Datelike`, `Timelike`, `TimeZone`.
 //!
 //! Output, parsing and serde forms are the same as chrono's. Not provided:
-//! naive date-times, `parse_from_str`, month arithmetic, rounding, RFC 2822.
+//! naive date-times, `parse_from_str`, month arithmetic, rounding.
 
 use crate::date::Date;
 use crate::{Offset, Span, Timestamp, Zoned};
@@ -659,7 +659,8 @@ impl DateTime<Utc> {
 }
 
 impl DateTime<FixedOffset> {
-    /// Parses RFC 2822 exactly as chrono's `DateTime::parse_from_rfc2822` does.
+    /// Parses RFC 2822 as chrono's `DateTime::parse_from_rfc2822` does, except
+    /// that a leap second (`:60`) is read as the first instant of the next second.
     pub fn parse_from_rfc2822(s: &str) -> Result<DateTime<FixedOffset>, ParseError> {
         crate::Zoned::parse_rfc2822(s).map(|z| DateTime {
             z,
