@@ -18,9 +18,13 @@ default = ["std"]
 std = []
 # Serialize/Deserialize, wire-compatible with chrono's `serde` feature.
 serde = ["dep:serde"]
+# `rng.random::<Timestamp>()`, `rng.random::<Date>()`,
+# `rng.random::<NaiveDateTime>()` and bounded `rng.random_range(..)`.
+rand = ["dep:rand"]
 
 [dependencies]
 serde = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+rand = { version = "0.9", optional = true, default-features = false }
 
 [dev-dependencies]
 chrono = { version = "0.4.38", default-features = false, features = ["std", "clock", "serde"] }

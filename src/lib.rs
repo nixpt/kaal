@@ -1,6 +1,6 @@
 //! # kaal
 //!
-//! A time library: UTC instants, signed spans, civil dates, fixed offsets,
+//! A time library: UTC instants, signed spans, intervals, timelines, civil dates, fixed offsets,
 //! RFC 3339, RFC 2822, a strftime subset and local time read from the system
 //! TZif database. No `unsafe`, no bundled time-zone data.
 //!
@@ -8,7 +8,11 @@
 //! adds the `tz` module and `compat::Local`, `Timestamp::now`, the
 //! `std::time::SystemTime` and `std::time::Duration` conversions, and the
 //! `Local` serde impl. With `default-features = false` nothing reads the clock,
-//! the environment or the filesystem.
+//! the environment or the filesystem. The `rand` feature implements
+//! `rand::distr::Distribution` for [`Timestamp`], [`Date`] and
+//! [`NaiveDateTime`], so `rng.random()` yields values in their supported ranges
+//! and `rng.random_range(..)` samples bounded `Timestamp`s, `Date`s and
+//! `NaiveDateTime`s; see the `random` module.
 //!
 //! The output and parsing rules follow chrono 0.4 byte for byte, so values
 //! written by chrono read back identically and the other way round. The
@@ -83,6 +87,42 @@
 //! zone, and a rounded wall time that falls in a DST gap or a repeated hour
 //! returns `None` rather than a guess.
 //!
+//! ## Intervals and timelines
+//!
+//! An [`Interval`] is a half-open range of instants, `start..end`: it contains
+//! its start and not its end, so consecutive intervals neither overlap nor
+//! leave gaps. It carries set operations (`contains`, `intersects`,
+//! `intersection`, `merge`, `convex_hull`) and two ways to walk it: `iter_by`
+//! yields instants at a step and `chunks` cuts it into consecutive pieces.
+//!
+//! ```
+//! use kaal::{Interval, Span, Timestamp};
+//!
+//! let start = Timestamp::parse_rfc3339("2024-01-01T00:00:00Z").unwrap();
+//! let day = Interval::from_start(start, Span::days(1)).unwrap();
+//! let first_half = Interval::from_start(start, Span::hours(12)).unwrap();
+//! assert!(day.contains_interval(first_half));
+//! assert_eq!(day.intersection(first_half), Some(first_half));
+//! assert_eq!(day.chunks(Span::hours(9)).count(), 3);
+//! ```
+//!
+//! A [`Timeline`] is a canonical set of instants: sorted, disjoint intervals that
+//! merge when they overlap or touch. It answers coverage questions, reports the
+//! total covered length and the interior gaps, and supports union, intersection,
+//! difference, symmetric difference, insertion, removal and shifting.
+//!
+//! ```
+//! use kaal::{Interval, Span, Timeline, Timestamp};
+//!
+//! let start = Timestamp::from_secs(0).unwrap();
+//! let mut timeline = Timeline::from(Interval::from_start(start, Span::hours(2)).unwrap());
+//! timeline.insert(Interval::from_start(start + Span::hours(1), Span::hours(2)).unwrap());
+//! assert_eq!(timeline.duration(), Span::hours(3));
+//! timeline.remove(Interval::from_start(start + Span::minutes(30), Span::minutes(30)).unwrap());
+//! assert_eq!(timeline.segment_count(), 2);
+//! assert_eq!(timeline.gaps().count(), 1);
+//! ```
+//!
 //! ## Differences from chrono
 //!
 //! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
@@ -154,15 +194,19 @@ pub mod compat;
 mod date;
 mod error;
 mod format;
+pub mod interval;
 mod months;
 mod naive;
 mod offset;
+#[cfg(feature = "rand")]
+pub mod random;
 mod rfc2822;
 mod rfc3339;
 #[cfg(feature = "serde")]
 pub mod serde;
 mod span;
 mod strptime;
+pub mod timeline;
 mod timestamp;
 #[cfg(feature = "std")]
 pub mod tz;
@@ -170,10 +214,12 @@ mod zoned;
 
 pub use date::{Date, IsoWeek, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError, SpanParseError};
+pub use interval::Interval;
 pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;
 pub use rfc3339::SecondsFormat;
 pub use span::Span;
+pub use timeline::Timeline;
 pub use timestamp::Timestamp;
 pub use zoned::Zoned;
