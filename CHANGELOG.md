@@ -22,3 +22,6 @@ All notable changes to `kaal` are recorded here. The format follows
   a bounded `complement`, shifting and iteration. Set operations merge the
   sorted segment lists in linear time; building from an iterator sorts and
   merges in `O(n log n)`.
+- serde support for `Interval` (as `{start, end}`) and `Timeline` (as an array
+  of those in canonical order); timeline deserialization rejects empty,
+  unsorted, overlapping or touching segments.

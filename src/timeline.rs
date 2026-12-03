@@ -457,6 +457,16 @@ impl Timeline {
         self.segments.clear();
     }
 
+    /// Builds a timeline whose segments are already canonical.
+    ///
+    /// The caller must guarantee that every segment is non-empty, sorted and
+    /// separated from its neighbours (the previous end is strictly less than
+    /// the next start). Used by serde after validating its input.
+    #[cfg(feature = "serde")]
+    pub(crate) fn from_canonical_segments(segments: Vec<Interval>) -> Timeline {
+        Timeline { segments }
+    }
+
     /// The same timeline moved by `span`; `None` when a segment leaves the
     /// supported range.
     ///

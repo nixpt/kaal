@@ -28,7 +28,8 @@ subset/superset tests, a bounded complement and a bounding interval; set
 operations are linear merges of the sorted segments
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
-  and `ts_milliseconds`
+  and `ts_milliseconds`; `Interval` serializes as `{start, end}` and `Timeline`
+  as a canonical array of these
 - `kaal::compat`: chrono-shaped names (`Utc`, `DateTime`, `Duration`,
   `SecondsFormat`, `NaiveDate`, `Months`, `Local`) so a migration mostly changes a
   `use` line
