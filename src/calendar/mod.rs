@@ -19,9 +19,10 @@
 //!
 //! Supported: [`Julian`], [`Buddhist`] (Thai Buddhist Era), [`Minguo`]
 //! (Republic of China), [`JapaneseEra`] (Taishō to Reiwa) and [`BikramSambat`]
-//! (Nepal, BS 1975 to 2100). Lunar and observational calendars (Hebrew,
-//! Islamic, Chinese) are not covered, because they need data this crate does
-//! not carry.
+//! (Nepal, BS 1975 to 2100), the tabular [`Islamic`] calendar in its civil and
+//! astronomical epochs, and the Persian Solar Hijri calendar under the 33-year
+//! arithmetic rule. Lunar and observational calendars (Hebrew, Chinese) are not
+//! covered, because they need data this crate does not carry.
 
 mod bikram_sambat_data;
 
@@ -455,6 +456,306 @@ const MONTH_ALIASES: [&[&str]; 12] = [
     &["Phalgun", "Fagun", "फागुन"],
     &["Chait", "चैत्र"],
 ];
+
+/// The epoch of the tabular Islamic calendar.
+///
+/// The two tabular variants differ only in which day is 1 Muharram 1 AH: the
+/// civil epoch is Friday, and the astronomical epoch is the day before.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum IslamicEpoch {
+    /// Friday 16 July 622 (Julian), the civil epoch.
+    Civil,
+    /// Thursday 15 July 622 (Julian), one day earlier.
+    Astronomical,
+}
+
+impl IslamicEpoch {
+    /// Julian day number of the day before 1 Muharram 1 AH for this epoch.
+    const fn epoch_jdn(self) -> i64 {
+        match self {
+            IslamicEpoch::Civil => 1_948_439,
+            IslamicEpoch::Astronomical => 1_948_438,
+        }
+    }
+}
+
+/// A date in the tabular (arithmetic) Islamic calendar.
+///
+/// The year has 12 lunar months of 30 and 29 days, and 11 of every 30 years are
+/// leap years with an extra day in Dhu al-Hijjah. This is the arithmetic
+/// calendar, not the observed Umm al-Qura calendar, so a date can differ by a
+/// day from the calendar actually used in Saudi Arabia.
+///
+/// Years count from the Hijra, months run Muharram (1) to Dhu al-Hijjah (12):
+/// `1445-09-01` (Ramadan) is `2024-03-11` in the civil epoch.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Islamic {
+    epoch: IslamicEpoch,
+    year: i32,
+    month: u32,
+    day: u32,
+}
+
+impl Islamic {
+    /// Builds an Islamic date in `epoch`; `None` when the year is before 1, the
+    /// day does not exist in that month, or the Gregorian equivalent is out of
+    /// range.
+    pub fn from_ymd(epoch: IslamicEpoch, year: i32, month: u32, day: u32) -> Option<Islamic> {
+        let date = Islamic {
+            epoch,
+            year,
+            month,
+            day,
+        };
+        date.to_gregorian().map(|_| date)
+    }
+
+    /// Builds an Islamic date for a Gregorian one in `epoch`.
+    pub fn from_gregorian_in(date: Date, epoch: IslamicEpoch) -> Option<Islamic> {
+        let jdn = date.days_since_epoch() + JULIAN_DAY_OF_UNIX_EPOCH;
+        if jdn <= epoch.epoch_jdn() {
+            return None;
+        }
+        let (year, month, day) = islamic_from_jdn(epoch, jdn);
+        Some(Islamic {
+            epoch,
+            year: i32::try_from(year).ok()?,
+            month: u32::try_from(month).ok()?,
+            day: u32::try_from(day).ok()?,
+        })
+    }
+
+    /// The epoch this date uses.
+    pub fn epoch(&self) -> IslamicEpoch {
+        self.epoch
+    }
+
+    /// The year.
+    pub fn year(&self) -> i32 {
+        self.year
+    }
+
+    /// The month, 1 (Muharram) to 12 (Dhu al-Hijjah).
+    pub fn month(&self) -> u32 {
+        self.month
+    }
+
+    /// The day of the month.
+    pub fn day(&self) -> u32 {
+        self.day
+    }
+}
+
+impl Calendar for Islamic {
+    fn to_gregorian(&self) -> Option<Date> {
+        if self.year < 1 || !(1..=12).contains(&self.month) || self.day < 1 {
+            return None;
+        }
+        if self.day as i64 > islamic_days_in_month(self.year as i64, self.month as i64) {
+            return None;
+        }
+        let jdn = islamic_jdn(
+            self.epoch,
+            self.year as i64,
+            self.month as i64,
+            self.day as i64,
+        );
+        Date::from_days_since_epoch(jdn - JULIAN_DAY_OF_UNIX_EPOCH)
+    }
+
+    /// The civil epoch is the default; use [`Islamic::from_gregorian_in`] for
+    /// the astronomical epoch.
+    fn from_gregorian(date: Date) -> Option<Islamic> {
+        Islamic::from_gregorian_in(date, IslamicEpoch::Civil)
+    }
+}
+
+impl fmt::Display for Islamic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_year(f, self.year)?;
+        write!(f, "-{:02}-{:02}", self.month, self.day)
+    }
+}
+
+fn islamic_jdn(epoch: IslamicEpoch, year: i64, month: i64, day: i64) -> i64 {
+    let months = (59 * (month - 1) + 1).div_euclid(2);
+    epoch.epoch_jdn() + day + months + (year - 1) * 354 + (3 + 11 * year).div_euclid(30)
+}
+
+fn islamic_from_jdn(epoch: IslamicEpoch, jdn: i64) -> (i64, i64, i64) {
+    let days = jdn - epoch.epoch_jdn();
+    let mut year = (30 * days - 1).div_euclid(10_631) + 1;
+    let mut offset = days - (islamic_jdn(epoch, year, 1, 1) - epoch.epoch_jdn());
+    while offset < 0 {
+        year -= 1;
+        offset = days - (islamic_jdn(epoch, year, 1, 1) - epoch.epoch_jdn());
+    }
+    let mut month = 1;
+    while month < 12 {
+        let length = if month % 2 == 1 { 30 } else { 29 };
+        if offset < length {
+            break;
+        }
+        offset -= length;
+        month += 1;
+    }
+    (year, month, offset + 1)
+}
+
+fn islamic_leap(year: i64) -> bool {
+    (14 + 11 * year).rem_euclid(30) < 11
+}
+
+fn islamic_days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        12 => {
+            if islamic_leap(year) {
+                30
+            } else {
+                29
+            }
+        }
+        month if month % 2 == 1 => 30,
+        _ => 29,
+    }
+}
+
+/// Julian day number of 1 Farvardin 1 AP: 19 March 622 Julian, 22 March 622
+/// Gregorian.
+const PERSIAN_EPOCH_JDN: i64 = 1_948_321;
+
+/// Leap years in the 33-year arithmetic cycle, by year modulo 33.
+const PERSIAN_LEAP_RESIDUES: [i64; 8] = [1, 5, 9, 13, 17, 22, 26, 30];
+
+/// A date in the Persian Solar Hijri calendar, using the 33-year arithmetic
+/// rule.
+///
+/// The year starts at the vernal equinox and the first six months have 31 days,
+/// the next five 30, and Esfand 29, or 30 in a leap year. Leap years are the
+/// years whose remainder modulo 33 is 1, 5, 9, 13, 17, 22, 26 or 30.
+///
+/// This is the arithmetic rule, not the observational calendar that Iran
+/// publishes: it can be a day away from the official Nowruz, and is here for
+/// exact, self-contained arithmetic rather than official-date reproduction. In
+/// this rule 1 Farvardin 1403 is 2024-03-21, while the official Nowruz was
+/// 2024-03-20.
+///
+/// `1403-01-01` is the first day of the year 1403.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Persian {
+    year: i32,
+    month: u32,
+    day: u32,
+}
+
+impl Persian {
+    /// Builds a Persian date; `None` when the year is before 1, the day does not
+    /// exist in that month, or the Gregorian equivalent is out of range.
+    pub fn from_ymd(year: i32, month: u32, day: u32) -> Option<Persian> {
+        let date = Persian { year, month, day };
+        date.to_gregorian().map(|_| date)
+    }
+
+    /// The year.
+    pub fn year(&self) -> i32 {
+        self.year
+    }
+
+    /// The month, 1 (Farvardin) to 12 (Esfand).
+    pub fn month(&self) -> u32 {
+        self.month
+    }
+
+    /// The day of the month.
+    pub fn day(&self) -> u32 {
+        self.day
+    }
+}
+
+impl Calendar for Persian {
+    fn to_gregorian(&self) -> Option<Date> {
+        if self.year < 1 || !(1..=12).contains(&self.month) || self.day < 1 {
+            return None;
+        }
+        if self.day as i64 > persian_days_in_month(self.year as i64, self.month as i64) {
+            return None;
+        }
+        let day_of_year = if self.month <= 7 {
+            (self.month as i64 - 1) * 31
+        } else {
+            186 + (self.month as i64 - 7) * 30
+        };
+        let jdn = persian_start(self.year as i64) + day_of_year + self.day as i64 - 1;
+        Date::from_days_since_epoch(jdn - JULIAN_DAY_OF_UNIX_EPOCH)
+    }
+
+    fn from_gregorian(date: Date) -> Option<Persian> {
+        let jdn = date.days_since_epoch() + JULIAN_DAY_OF_UNIX_EPOCH;
+        if jdn < PERSIAN_EPOCH_JDN {
+            return None;
+        }
+        let mut year = (jdn - PERSIAN_EPOCH_JDN) * 33 / 12_053 + 1;
+        while persian_start(year) > jdn {
+            year -= 1;
+        }
+        while persian_start(year + 1) <= jdn {
+            year += 1;
+        }
+        let offset = jdn - persian_start(year);
+        let (month, day) = if offset < 186 {
+            (offset / 31 + 1, offset % 31 + 1)
+        } else {
+            let rest = offset - 186;
+            (rest / 30 + 7, rest % 30 + 1)
+        };
+        Some(Persian {
+            year: i32::try_from(year).ok()?,
+            month: month as u32,
+            day: day as u32,
+        })
+    }
+}
+
+impl fmt::Display for Persian {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_year(f, self.year)?;
+        write!(f, "-{:02}-{:02}", self.month, self.day)
+    }
+}
+
+fn persian_leap(year: i64) -> bool {
+    PERSIAN_LEAP_RESIDUES.contains(&year.rem_euclid(33))
+}
+
+/// Leap days in the years before `year`.
+fn persian_leaps_before(year: i64) -> i64 {
+    let years = year - 1;
+    let cycles = years.div_euclid(33);
+    let rest = years.rem_euclid(33);
+    let extra = PERSIAN_LEAP_RESIDUES
+        .iter()
+        .filter(|&&residue| residue <= rest)
+        .count() as i64;
+    8 * cycles + extra
+}
+
+fn persian_start(year: i64) -> i64 {
+    PERSIAN_EPOCH_JDN + 365 * (year - 1) + persian_leaps_before(year)
+}
+
+fn persian_days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1..=6 => 31,
+        7..=11 => 30,
+        _ => {
+            if persian_leap(year) {
+                30
+            } else {
+                29
+            }
+        }
+    }
+}
 
 /// A date in the Bikram Sambat (Nepali) calendar.
 ///
@@ -938,6 +1239,92 @@ mod tests {
             "2081-01-01 extra",
         ] {
             assert!(bad.parse::<BikramSambat>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn islamic_epochs() {
+        let civil = Islamic::from_ymd(IslamicEpoch::Civil, 1445, 9, 1).unwrap();
+        assert_eq!(civil.to_gregorian(), Some(date(2024, 3, 11)));
+        assert_eq!(civil.epoch(), IslamicEpoch::Civil);
+        assert_eq!(civil.to_string(), "1445-09-01");
+        // The astronomical epoch is exactly one day earlier.
+        let astro = Islamic::from_ymd(IslamicEpoch::Astronomical, 1445, 9, 1).unwrap();
+        assert_eq!(astro.to_gregorian(), Some(date(2024, 3, 10)));
+        assert_eq!(
+            Islamic::from_gregorian(date(2023, 7, 19)),
+            Islamic::from_ymd(IslamicEpoch::Civil, 1445, 1, 1)
+        );
+        assert_eq!(
+            Islamic::from_gregorian_in(date(2024, 7, 7), IslamicEpoch::Astronomical),
+            Islamic::from_ymd(IslamicEpoch::Astronomical, 1446, 1, 1)
+        );
+        // 1444 is common, 1445 is leap, so Dhu al-Hijjah has 30 days only in the
+        // leap year.
+        assert!(Islamic::from_ymd(IslamicEpoch::Civil, 1444, 12, 30).is_none());
+        assert!(Islamic::from_ymd(IslamicEpoch::Civil, 1445, 12, 30).is_some());
+        assert!(Islamic::from_ymd(IslamicEpoch::Civil, 1445, 2, 30).is_none());
+        assert!(Islamic::from_ymd(IslamicEpoch::Civil, 0, 1, 1).is_none());
+        assert!(Islamic::from_ymd(IslamicEpoch::Civil, 1445, 13, 1).is_none());
+        assert!(Islamic::from_gregorian(date(622, 7, 18)).is_none());
+    }
+
+    #[test]
+    fn islamic_roundtrips() {
+        for jdn in (2_460_000..2_470_000).step_by(11) {
+            let gregorian = Date::from_days_since_epoch(jdn - JULIAN_DAY_OF_UNIX_EPOCH).unwrap();
+            let islamic = Islamic::from_gregorian(gregorian).unwrap();
+            assert_eq!(islamic.to_gregorian(), Some(gregorian));
+            assert_eq!(
+                Islamic::from_gregorian_in(gregorian, IslamicEpoch::Astronomical)
+                    .unwrap()
+                    .to_gregorian(),
+                Some(gregorian)
+            );
+        }
+    }
+
+    #[test]
+    fn persian_arithmetic() {
+        // The 33-year rule's epoch is 1 Farvardin 1 = 622-03-22 Gregorian.
+        assert_eq!(
+            Persian::from_ymd(1, 1, 1).unwrap().to_gregorian(),
+            Some(date(622, 3, 22))
+        );
+        // In this rule 1403 starts a day after the official Nowruz of 2024, and
+        // 1402 starts after the 2023 Nowruz.
+        assert_eq!(
+            Persian::from_ymd(1403, 1, 1).unwrap().to_gregorian(),
+            Some(date(2024, 3, 21))
+        );
+        assert_eq!(
+            Persian::from_ymd(1402, 1, 1).unwrap().to_gregorian(),
+            Some(date(2023, 3, 22))
+        );
+        assert_eq!(
+            Persian::from_gregorian(date(2024, 3, 21)),
+            Persian::from_ymd(1403, 1, 1)
+        );
+        // 1403 is a leap year in the cycle; 1402 is not.
+        assert!(Persian::from_ymd(1403, 12, 30).is_some());
+        assert!(Persian::from_ymd(1402, 12, 30).is_none());
+        assert!(Persian::from_ymd(1403, 6, 31).is_some());
+        assert!(Persian::from_ymd(1403, 7, 31).is_none());
+        assert!(Persian::from_ymd(0, 1, 1).is_none());
+        assert!(Persian::from_ymd(1403, 13, 1).is_none());
+        assert!(Persian::from_gregorian(date(622, 3, 21)).is_none());
+        assert_eq!(
+            Persian::from_ymd(1403, 1, 1).unwrap().to_string(),
+            "1403-01-01"
+        );
+    }
+
+    #[test]
+    fn persian_roundtrips() {
+        for jdn in (2_460_000..2_470_000).step_by(7) {
+            let gregorian = Date::from_days_since_epoch(jdn - JULIAN_DAY_OF_UNIX_EPOCH).unwrap();
+            let persian = Persian::from_gregorian(gregorian).unwrap();
+            assert_eq!(persian.to_gregorian(), Some(gregorian));
         }
     }
 }
