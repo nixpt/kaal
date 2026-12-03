@@ -1,0 +1,214 @@
+use crate::date::{Date, Time, Weekday};
+use crate::error::{FormatError, ParseError};
+use crate::format::{self, Fields};
+use crate::rfc3339::{self, SecondsFormat};
+use crate::{Offset, Timestamp};
+use core::cmp::Ordering;
+use core::fmt;
+use core::hash::{Hash, Hasher};
+use core::str::FromStr;
+
+/// An instant together with the fixed offset it is displayed in.
+///
+/// Equality, ordering and hashing look at the instant only, so `12:00+01:00`
+/// equals `11:00Z`.
+#[derive(Clone, Copy)]
+pub struct Zoned {
+    ts: Timestamp,
+    off: Offset,
+}
+
+impl Zoned {
+    /// The instant `ts` seen from `off`.
+    pub const fn new(ts: Timestamp, off: Offset) -> Zoned {
+        Zoned { ts, off }
+    }
+
+    /// The civil date and time in `off` converted to an instant; `None` out of range.
+    pub fn from_civil(date: Date, time: Time, off: Offset) -> Option<Zoned> {
+        let local = date.days_since_epoch() as i128 * 86_400 + time.secs_of_day() as i128;
+        let total = (local - off.as_secs() as i128) * 1_000_000_000 + time.nanosecond() as i128;
+        Some(Zoned::new(Timestamp::from_total_nanos(total)?, off))
+    }
+
+    /// The instant.
+    pub const fn timestamp(&self) -> Timestamp {
+        self.ts
+    }
+    /// The offset.
+    pub const fn offset(&self) -> Offset {
+        self.off
+    }
+    /// The same instant in another offset.
+    pub fn with_offset(&self, off: Offset) -> Zoned {
+        Zoned::new(self.ts, off)
+    }
+
+    fn local_parts(&self) -> (i64, u32) {
+        let local = self.ts.as_secs() + self.off.as_secs() as i64;
+        (local.div_euclid(86_400), local.rem_euclid(86_400) as u32)
+    }
+
+    /// The civil date in this offset.
+    pub fn date(&self) -> Date {
+        let (days, _) = self.local_parts();
+        let (y, m, d) = crate::civil::civil_from_days(days);
+        Date::from_civil_unchecked(y, m, d)
+    }
+    /// The civil time of day in this offset.
+    pub fn time(&self) -> Time {
+        let (_, sod) = self.local_parts();
+        Time::from_secs_of_day(sod, self.ts.subsec_nanos())
+    }
+    /// The day of the week in this offset.
+    pub fn weekday(&self) -> Weekday {
+        let (days, _) = self.local_parts();
+        Weekday::from_monday0(days + 3)
+    }
+
+    /// RFC 3339 with `+HH:MM` always (never `Z`), like chrono's `to_rfc3339()`.
+    pub fn to_rfc3339(&self) -> String {
+        self.to_rfc3339_opts(SecondsFormat::AutoSi, false)
+    }
+    /// RFC 3339 with an explicit fraction rule; `use_z` selects `Z` for a zero offset.
+    pub fn to_rfc3339_opts(&self, fmt: SecondsFormat, use_z: bool) -> String {
+        let mut s = String::with_capacity(35);
+        let _ = rfc3339::write(&mut s, self, fmt, use_z);
+        s
+    }
+    pub(crate) fn write_rfc3339(
+        &self,
+        w: &mut dyn fmt::Write,
+        fmt: SecondsFormat,
+        use_z: bool,
+    ) -> fmt::Result {
+        rfc3339::write(w, self, fmt, use_z)
+    }
+
+    /// Parses strict RFC 3339 exactly as chrono's `DateTime::parse_from_rfc3339` does:
+    /// four-digit year, `T`/`t`/space separator, `Z` or `+HH:MM`.
+    pub fn parse_rfc3339(s: &str) -> Result<Zoned, ParseError> {
+        rfc3339::parse(s)
+    }
+
+    /// Formats with strftime patterns; `%Z` prints the offset (`+09:00`).
+    pub fn format(&self, pattern: &str) -> Result<String, FormatError> {
+        self.format_named(pattern, None)
+    }
+
+    pub(crate) fn format_named(
+        &self,
+        pattern: &str,
+        zone_name: Option<&str>,
+    ) -> Result<String, FormatError> {
+        let mut out = String::new();
+        self.write_format(&mut out, pattern, zone_name)
+            .map_err(|_| FormatError)?;
+        Ok(out)
+    }
+
+    pub(crate) fn write_format(
+        &self,
+        w: &mut dyn fmt::Write,
+        pattern: &str,
+        zone_name: Option<&str>,
+    ) -> fmt::Result {
+        let name = match zone_name {
+            Some(n) => n.to_string(),
+            None => self.off.to_string(),
+        };
+        format::write(
+            w,
+            &Fields {
+                date: Some(self.date()),
+                time: Some(self.time()),
+                off: Some(self.off),
+                name: Some(name),
+                unix: Some(self.ts.as_secs()),
+            },
+            pattern,
+        )
+    }
+}
+
+impl PartialEq for Zoned {
+    fn eq(&self, other: &Zoned) -> bool {
+        self.ts == other.ts
+    }
+}
+impl Eq for Zoned {}
+impl PartialOrd for Zoned {
+    fn partial_cmp(&self, other: &Zoned) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Zoned {
+    fn cmp(&self, other: &Zoned) -> Ordering {
+        self.ts.cmp(&other.ts)
+    }
+}
+impl Hash for Zoned {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.ts.hash(state)
+    }
+}
+
+impl fmt::Display for Zoned {
+    /// RFC 3339 with `Z` for a zero offset.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        rfc3339::write(f, self, SecondsFormat::AutoSi, true)
+    }
+}
+impl fmt::Debug for Zoned {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+impl FromStr for Zoned {
+    type Err = ParseError;
+    /// The relaxed grammar of chrono's `FromStr for DateTime`: unpadded fields,
+    /// spaces between components, signed years outside 0..=9999, `UTC`, offsets
+    /// without a colon. Use [`Zoned::parse_rfc3339`] for the strict form.
+    fn from_str(s: &str) -> Result<Zoned, ParseError> {
+        rfc3339::parse_relaxed(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_fields() {
+        let ts = Timestamp::new(1_700_000_000, 5).unwrap();
+        let z = ts.to_zoned(Offset::east(9 * 3600).unwrap());
+        assert_eq!(z.date(), Date::from_ymd(2023, 11, 15).unwrap());
+        assert_eq!(
+            (z.time().hour(), z.time().minute(), z.time().second()),
+            (7, 13, 20)
+        );
+        assert_eq!(z.weekday(), Weekday::Wed);
+        assert_eq!(z.to_rfc3339(), "2023-11-15T07:13:20.000000005+09:00");
+    }
+
+    #[test]
+    fn eq_ignores_offset() {
+        let a: Zoned = "2020-01-01T12:00:00+01:00".parse().unwrap();
+        let b: Zoned = "2020-01-01T11:00:00Z".parse().unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a.offset(), b.offset());
+    }
+
+    #[test]
+    fn from_civil_roundtrip() {
+        let off = Offset::west(5 * 3600).unwrap();
+        let z = Zoned::from_civil(
+            Date::from_ymd(1969, 7, 20).unwrap(),
+            Time::from_hms_nano(15, 17, 40, 0).unwrap(),
+            off,
+        )
+        .unwrap();
+        assert_eq!(z.timestamp().as_secs(), -14_182_940);
+        assert_eq!(z.to_rfc3339(), "1969-07-20T15:17:40-05:00");
+    }
+}

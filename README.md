@@ -1,3 +1,25 @@
 # kaal
 
-Std-only time library for Rust (काल). Work in progress.
+काल: a std-only time library for Rust, built as a drop-in for the parts of
+chrono that most programs use.
+
+- `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
+- RFC 3339 formatting and parsing with chrono's exact output and rejection rules
+- a strftime subset with the `-`, `0` and `_` flags
+- local offsets from `TZ` or `/etc/localtime` (TZif v1 to v3 and POSIX rules); no bundled tz database
+- optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
+  and `ts_milliseconds`
+- `kaal::compat`: chrono-shaped names (`Utc`, `DateTime`, `Duration`,
+  `SecondsFormat`, `NaiveDate`, `Local`) so a migration mostly changes a `use` line
+
+No `unsafe`. MSRV 1.74. Dual-licensed MIT OR Apache-2.0.
+
+## Tests
+
+The suite compares kaal with chrono (a dev-dependency only) over random and
+edge-case inputs and requires byte-identical output and identical errors:
+
+    cargo test --all-features
+    KAAL_DIFF_CASES=1000000 cargo test --release --all-features --test differential
+
+See the crate docs for the documented differences.
