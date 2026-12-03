@@ -1,10 +1,10 @@
+use crate::Offset;
 use crate::civil;
 use crate::date::{MAX_YEAR, MIN_YEAR};
 use crate::error::ParseError;
 use crate::rfc3339::SecondsFormat;
 use crate::span::Span;
 use crate::zoned::Zoned;
-use crate::Offset;
 use core::fmt;
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::str::FromStr;

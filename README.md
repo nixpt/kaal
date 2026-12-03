@@ -12,7 +12,7 @@ chrono that most programs use.
 - `kaal::compat`: chrono-shaped names (`Utc`, `DateTime`, `Duration`,
   `SecondsFormat`, `NaiveDate`, `Local`) so a migration mostly changes a `use` line
 
-No `unsafe`. MSRV 1.74. Dual-licensed MIT OR Apache-2.0.
+No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
 
 ## Tests
 

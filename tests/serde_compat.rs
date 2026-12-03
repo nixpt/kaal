@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{cases, report, Rng};
+use common::{Rng, cases, report};
 use kaal::compat as k;
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +118,7 @@ fn deserialize_accepts_and_rejects_the_same_strings() {
         if r.below(2) == 0 {
             s.push_str(&format!(".{:09}", nanos)[..1 + r.range(1, 9) as usize]);
         }
-        s.push_str(r.pick(&tails));
+        s.push_str(r.pick_str(&tails));
         let json = serde_json::to_string(&s).unwrap();
         let c = serde_json::from_str::<chrono::DateTime<chrono::FixedOffset>>(&json);
         let kz = serde_json::from_str::<k::DateTime<k::FixedOffset>>(&json);

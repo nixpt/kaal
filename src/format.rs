@@ -6,8 +6,8 @@
 //! is allowed on the numeric specifiers only. Anything else is an error, as it
 //! is in chrono.
 
-use crate::date::{Date, Time};
 use crate::Offset;
+use crate::date::{Date, Time};
 use core::fmt::{self, Write};
 
 #[derive(Default)]
@@ -285,11 +285,7 @@ pub(crate) fn write(w: &mut dyn Write, f: &Fields, pattern: &str) -> fmt::Result
 
 fn hour12(t: Time) -> i64 {
     let h = t.hour() % 12;
-    if h == 0 {
-        12
-    } else {
-        h as i64
-    }
+    if h == 0 { 12 } else { h as i64 }
 }
 
 #[cfg(test)]
