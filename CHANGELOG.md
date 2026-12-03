@@ -29,6 +29,14 @@ below predate this file.
 - `Zoned::checked_new` and `Zoned::checked_with_offset`, which return `None`
   where `Zoned::new` and `Zoned::with_offset` panic, and
   `Timestamp::to_naive_utc`.
+- `Time` as a first-class civil type: `FromStr` (the form `Display` prints),
+  `Time::format`, `Time::parse_from_str`, `Time::from_hms`,
+  `Time::from_num_seconds_from_midnight`, `num_seconds_from_midnight`, serde
+  as `HH:MM:SS[.fraction]` (the same JSON as chrono's `NaiveTime`), and span
+  arithmetic that wraps at midnight (`+`, `-`, `overflowing_add`,
+  `wrapping_add`, `signed_duration_since`). A leap second (`:60`) carries into
+  the next second, so `12:00:60` is `12:01:00`; `23:59:60` has no date to carry
+  into and is an out-of-range error.
 
 ### Changed
 

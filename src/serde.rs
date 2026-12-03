@@ -3,12 +3,13 @@
 //! * [`Timestamp`], [`Zoned`] and the chrono-shaped `DateTime` serialize as
 //!   RFC 3339 strings with 0, 3, 6 or 9 fraction digits and `Z` for a zero
 //!   offset, exactly as chrono does.
-//! * [`Date`] serializes as `YYYY-MM-DD`; [`Span`] as the tuple
+//! * [`Date`] serializes as `YYYY-MM-DD`; [`Time`] as `HH:MM:SS[.fraction]`;
+//!   [`Span`] as the tuple
 //!   `(secs, nanos)` with floor semantics.
 //! * [`ts_seconds`] and friends are `#[serde(with = "...")]` modules that store an
 //!   instant as an integer, like `chrono::serde::ts_seconds`.
 
-use crate::{Date, Span, Timestamp, Zoned};
+use crate::{Date, Span, Time, Timestamp, Zoned};
 use ::alloc::format;
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use core::fmt;
@@ -43,6 +44,7 @@ macro_rules! string_form {
 string_form!(Timestamp, "an RFC 3339 formatted date and time string");
 string_form!(Zoned, "an RFC 3339 formatted date and time string");
 string_form!(Date, "a formatted date string");
+string_form!(Time, "a formatted time-of-day string");
 
 impl Serialize for Span {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

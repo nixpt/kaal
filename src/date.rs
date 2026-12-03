@@ -568,6 +568,34 @@ impl Time {
             None
         }
     }
+    /// Builds a time from seconds since midnight and nanoseconds; `None` for
+    /// `secs` of 86,400 or more, or `nanos` of 10⁹ or more.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::from_num_seconds_from_midnight(45_296, 0).unwrap();
+    /// assert_eq!((t.hour(), t.minute(), t.second()), (12, 34, 56));
+    /// assert!(Time::from_num_seconds_from_midnight(86_400, 0).is_none());
+    /// ```
+    pub const fn from_num_seconds_from_midnight(secs: u32, nanos: u32) -> Option<Time> {
+        if secs < 86_400 && nanos < 1_000_000_000 {
+            Some(Time {
+                hour: (secs / 3600) as u8,
+                minute: (secs / 60 % 60) as u8,
+                second: (secs % 60) as u8,
+                nanos,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Builds a whole-second time; `None` for hour ≥ 24, minute or second ≥ 60.
+    pub fn from_hms(hour: u32, minute: u32, second: u32) -> Option<Time> {
+        Time::from_hms_nano(hour, minute, second, 0)
+    }
+
     pub(crate) fn from_secs_of_day(sod: u32, nanos: u32) -> Time {
         Time {
             hour: (sod / 3600) as u8,
@@ -595,6 +623,107 @@ impl Time {
     pub(crate) fn secs_of_day(self) -> u32 {
         self.hour as u32 * 3600 + self.minute as u32 * 60 + self.second as u32
     }
+
+    /// Whole seconds since midnight, 0 to 86,399; the fraction is excluded.
+    pub const fn num_seconds_from_midnight(self) -> u32 {
+        self.hour as u32 * 3600 + self.minute as u32 * 60 + self.second as u32
+    }
+
+    fn total_nanos(self) -> i128 {
+        self.num_seconds_from_midnight() as i128 * 1_000_000_000 + self.nanos as i128
+    }
+
+    fn shift(self, nanos: i128) -> (Time, i64) {
+        const NANOS_PER_DAY: i128 = 86_400 * 1_000_000_000;
+        let total = self.total_nanos() + nanos;
+        let days = total.div_euclid(NANOS_PER_DAY);
+        let rest = total.rem_euclid(NANOS_PER_DAY);
+        let secs = (rest / 1_000_000_000) as u32;
+        let nanos = (rest % 1_000_000_000) as u32;
+        (Time::from_secs_of_day(secs, nanos), days as i64)
+    }
+
+    /// Adds a span, wrapping around midnight; returns the time and the number of
+    /// whole days wrapped past.
+    ///
+    /// A time of day has no date, so a day is always 24 hours and no calendar
+    /// rule applies.
+    ///
+    /// ```
+    /// use kaal::{Span, Time};
+    ///
+    /// let late = Time::from_hms(23, 59, 59).unwrap();
+    /// let (wrapped, days) = late.overflowing_add(Span::seconds(2));
+    /// assert_eq!(wrapped, Time::from_hms(0, 0, 1).unwrap());
+    /// assert_eq!(days, 1);
+    /// ```
+    pub fn overflowing_add(self, span: Span) -> (Time, i64) {
+        self.shift(span.total_nanos())
+    }
+
+    /// Subtracts a span, wrapping around midnight; returns the time and the
+    /// number of whole days wrapped past (negative when wrapping backwards).
+    pub fn overflowing_sub(self, span: Span) -> (Time, i64) {
+        self.shift(-span.total_nanos())
+    }
+
+    /// Adds a span and wraps around midnight; whole days are discarded.
+    pub fn wrapping_add(self, span: Span) -> Time {
+        self.shift(span.total_nanos()).0
+    }
+
+    /// Subtracts a span and wraps around midnight; whole days are discarded.
+    pub fn wrapping_sub(self, span: Span) -> Time {
+        self.shift(-span.total_nanos()).0
+    }
+
+    /// The signed time-of-day distance from `other`, within ±24 hours.
+    pub fn signed_duration_since(self, other: Time) -> Span {
+        Span::from_total_nanos(self.total_nanos() - other.total_nanos())
+            .expect("time-of-day difference fits in a span")
+    }
+
+    /// Formats with strftime patterns. Date, zone and timestamp specifiers are
+    /// rejected.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::from_hms_nano(13, 4, 5, 123_000_000).unwrap();
+    /// assert_eq!(t.format("%H:%M:%S%.3f").unwrap(), "13:04:05.123");
+    /// assert!(t.format("%Y").is_err());
+    /// ```
+    pub fn format(self, pattern: &str) -> Result<String, crate::FormatError> {
+        let mut out = String::new();
+        crate::format::write(
+            &mut out,
+            &crate::format::Fields {
+                time: Some(self),
+                ..Default::default()
+            },
+            pattern,
+        )
+        .map_err(|_| crate::FormatError)?;
+        Ok(out)
+    }
+
+    /// Parses a time of day by a strptime-style `fmt` with chrono's rules.
+    ///
+    /// The format needs an hour and a minute; seconds and fractions are
+    /// optional. A leap second (`:60`) carries into the next second, so
+    /// `12:00:60` is `12:01:00`. A time of day has no date to carry into, so
+    /// `23:59:60` is an out-of-range error rather than `00:00:00`.
+    ///
+    /// ```
+    /// use kaal::Time;
+    ///
+    /// let t = Time::parse_from_str("1:04 PM", "%I:%M %p").unwrap();
+    /// assert_eq!(t, Time::from_hms(13, 4, 0).unwrap());
+    /// assert!(Time::parse_from_str("23:59:60", "%H:%M:%S").is_err());
+    /// ```
+    pub fn parse_from_str(s: &str, fmt: &str) -> Result<Time, ParseError> {
+        crate::strptime::parse_time(s, fmt)
+    }
 }
 
 impl fmt::Display for Time {
@@ -604,9 +733,160 @@ impl fmt::Display for Time {
     }
 }
 
+impl FromStr for Time {
+    type Err = ParseError;
+
+    /// Parses `HH:MM:SS` with an optional fraction, the form [`Time`] prints.
+    /// A leap second follows [`Time::parse_from_str`].
+    fn from_str(s: &str) -> Result<Time, ParseError> {
+        Time::parse_from_str(s, "%H:%M:%S%.f")
+    }
+}
+
+impl core::ops::Add<Span> for Time {
+    type Output = Time;
+    /// Adds elapsed time, wrapping around midnight and discarding whole days.
+    fn add(self, rhs: Span) -> Time {
+        self.wrapping_add(rhs)
+    }
+}
+impl core::ops::Sub<Span> for Time {
+    type Output = Time;
+    /// Subtracts elapsed time, wrapping around midnight and discarding whole days.
+    fn sub(self, rhs: Span) -> Time {
+        self.wrapping_sub(rhs)
+    }
+}
+impl core::ops::AddAssign<Span> for Time {
+    fn add_assign(&mut self, rhs: Span) {
+        *self = *self + rhs;
+    }
+}
+impl core::ops::SubAssign<Span> for Time {
+    fn sub_assign(&mut self, rhs: Span) {
+        *self = *self - rhs;
+    }
+}
+impl core::ops::Sub<Time> for Time {
+    type Output = Span;
+    /// The signed time-of-day distance from `rhs` to `self`.
+    fn sub(self, rhs: Time) -> Span {
+        self.signed_duration_since(rhs)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_seconds_of_day_and_formatting() {
+        let t = Time::from_num_seconds_from_midnight(45_296, 123_000_000).unwrap();
+        assert_eq!(t, Time::from_hms_nano(12, 34, 56, 123_000_000).unwrap());
+        assert_eq!(t.num_seconds_from_midnight(), 45_296);
+        assert_eq!(t.format("%H:%M:%S%.3f").unwrap(), "12:34:56.123");
+        assert_eq!(t.format("%I:%M %p").unwrap(), "12:34 PM");
+        assert_eq!(t.format("%-H:%-M").unwrap(), "12:34");
+        assert!(t.format("%Y").is_err());
+        assert!(Time::from_num_seconds_from_midnight(86_400, 0).is_none());
+        assert!(Time::from_num_seconds_from_midnight(0, 1_000_000_000).is_none());
+    }
+
+    #[test]
+    fn time_parsing_and_from_str() {
+        let t = Time::from_hms_nano(13, 4, 5, 123_456_789).unwrap();
+        assert_eq!(t.to_string(), "13:04:05.123456789");
+        assert_eq!("13:04:05.123456789".parse::<Time>().unwrap(), t);
+        assert_eq!(
+            "13:04:05".parse::<Time>().unwrap(),
+            Time::from_hms(13, 4, 5).unwrap()
+        );
+        assert_eq!(
+            Time::parse_from_str("1:04 PM", "%I:%M %p").unwrap(),
+            Time::from_hms(13, 4, 0).unwrap()
+        );
+        assert!("25:00:00".parse::<Time>().is_err());
+        assert!("12:60:00".parse::<Time>().is_err());
+        assert!("12:00:61".parse::<Time>().is_err());
+        assert!("".parse::<Time>().is_err());
+        assert!("12:00:00 ".parse::<Time>().is_err());
+        assert!("12:00:00x".parse::<Time>().is_err());
+        assert!(Time::parse_from_str("13:04", "%H:%M:%S").is_err());
+    }
+
+    #[test]
+    fn time_leap_second_carries_or_is_rejected() {
+        // :60 carries into the next second, as for a date and time.
+        assert_eq!(
+            "12:00:60".parse::<Time>().unwrap(),
+            Time::from_hms(12, 1, 0).unwrap()
+        );
+        assert_eq!(
+            "12:59:60".parse::<Time>().unwrap(),
+            Time::from_hms(13, 0, 0).unwrap()
+        );
+        assert_eq!(
+            "12:00:60.25".parse::<Time>().unwrap(),
+            Time::from_hms_nano(12, 1, 0, 250_000_000).unwrap()
+        );
+        assert_eq!(
+            "23:58:60".parse::<Time>().unwrap(),
+            Time::from_hms(23, 59, 0).unwrap()
+        );
+        // A carry past midnight has no date to land in: an error, not 00:00:00.
+        for bad in ["23:59:60", "23:59:60.5", "23:59:60.999999999"] {
+            assert_eq!(bad.parse::<Time>(), Err(ParseError::OUT_OF_RANGE), "{bad}");
+        }
+        assert_eq!(
+            Time::parse_from_str("23:59:60", "%H:%M:%S"),
+            Err(ParseError::OUT_OF_RANGE)
+        );
+        assert!(Time::parse_from_str("11:59:60 PM", "%I:%M:%S %p").is_err());
+        assert_eq!(
+            Time::parse_from_str("11:58:60 PM", "%I:%M:%S %p").unwrap(),
+            Time::from_hms(23, 59, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn time_arithmetic_wraps_within_the_day() {
+        let late = Time::from_hms_nano(23, 59, 59, 500_000_000).unwrap();
+        assert_eq!(
+            late.overflowing_add(Span::milliseconds(500)),
+            (Time::from_hms(0, 0, 0).unwrap(), 1)
+        );
+        assert_eq!(
+            Time::from_hms(0, 0, 0)
+                .unwrap()
+                .overflowing_sub(Span::milliseconds(1)),
+            (Time::from_hms_nano(23, 59, 59, 999_000_000).unwrap(), -1)
+        );
+        assert_eq!(
+            late.wrapping_add(Span::hours(2)),
+            Time::from_hms_nano(1, 59, 59, 500_000_000).unwrap()
+        );
+        assert_eq!(
+            late + Span::seconds(1),
+            Time::from_hms_nano(0, 0, 0, 500_000_000).unwrap()
+        );
+        assert_eq!(
+            Time::from_hms(0, 0, 0).unwrap() - Span::seconds(1),
+            Time::from_hms(23, 59, 59).unwrap()
+        );
+        assert_eq!(late.overflowing_add(Span::hours(48)).1, 2);
+        assert_eq!(late.wrapping_add(Span::hours(-24 * 3)), late);
+
+        let mut assigned = Time::from_hms(12, 0, 0).unwrap();
+        assigned += Span::hours(13);
+        assigned -= Span::minutes(1);
+        assert_eq!(assigned, Time::from_hms(0, 59, 0).unwrap());
+
+        let a = Time::from_hms(13, 0, 0).unwrap();
+        let b = Time::from_hms(11, 30, 0).unwrap();
+        assert_eq!(a - b, Span::hours(1) + Span::minutes(30));
+        assert_eq!(b - a, Span::hours(-1) - Span::minutes(30));
+        assert_eq!(a.signed_duration_since(a), Span::ZERO);
+    }
 
     #[test]
     fn iso_week_round_trips() {

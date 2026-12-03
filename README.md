@@ -14,6 +14,7 @@ rule, and the Chinese lunisolar calendar (1901-2100, with leap months)
 zones and comments included
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
 - ISO 8601 week dates (`IsoWeek`, `Date::iso_week`, `Date::from_iso_week_date`) with `%G %g %V %u %w`
+- `Time` as a first-class time of day: `FromStr`/`Display`, `format`, `parse_from_str`, serde as `HH:MM:SS[.fraction]`, and span arithmetic that wraps at midnight
 - ISO 8601 duration parsing on `Span` (`P1DT2H`, `PT0.5S`, `-PT3S`) through
 `parse_iso8601` and `FromStr`, round-tripping with its `Display` output; a day is
 exactly 24 hours, and years and months are rejected
