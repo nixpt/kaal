@@ -148,6 +148,7 @@ pub(crate) mod heap {
     pub(crate) use ::alloc::vec::Vec;
 }
 
+pub mod calendar;
 mod civil;
 pub mod compat;
 mod date;
