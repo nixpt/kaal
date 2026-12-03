@@ -485,7 +485,7 @@ fn sprinkle_space(r: &mut Rng, s: &str) -> String {
     let mut out = String::new();
     for ch in s.chars() {
         if r.below(9) == 0 {
-            out.push_str(r.pick(&[" ", "  ", "\t", "\n", "\u{2003}"]));
+            out.push_str(r.pick_str(&[" ", "  ", "\t", "\n", "\u{2003}"]));
         }
         out.push(ch);
     }
@@ -602,7 +602,7 @@ fn gen_pattern(r: &mut Rng, allow_c: bool) -> String {
     let mut p = String::new();
     for _ in 0..r.range(1, 4) {
         match r.below(5) {
-            0 => p.push_str(r.pick(&["-", " ", ":", "/", "T", "abc", "é", "%%"])),
+            0 => p.push_str(r.pick_str(&["-", " ", ":", "/", "T", "abc", "é", "%%"])),
             _ => {
                 let spec = loop {
                     let s = *r.pick(SPECS);
@@ -611,7 +611,7 @@ fn gen_pattern(r: &mut Rng, allow_c: bool) -> String {
                     }
                 };
                 p.push('%');
-                p.push_str(r.pick(FLAGS));
+                p.push_str(r.pick_str(FLAGS));
                 p.push_str(spec);
             }
         }

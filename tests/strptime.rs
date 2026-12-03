@@ -240,8 +240,8 @@ fn gen_format(r: &mut Rng) -> String {
             0 => s.push_str(" %z"),
             1 => s.push_str("%:z"),
             2 => s.push_str(" %Z"),
-            3 => s.push_str(r.pick(ODD)),
-            4 => s.push_str(r.pick(PIECES)),
+            3 => s.push_str(r.pick_str(ODD)),
+            4 => s.push_str(r.pick_str(PIECES)),
             _ => {}
         }
         return s;
@@ -250,9 +250,9 @@ fn gen_format(r: &mut Rng) -> String {
     let mut s = String::new();
     for _ in 0..n {
         if r.below(14) == 0 {
-            s.push_str(r.pick(ODD));
+            s.push_str(r.pick_str(ODD));
         } else {
-            s.push_str(r.pick(PIECES));
+            s.push_str(r.pick_str(PIECES));
         }
     }
     s
@@ -442,9 +442,9 @@ fn validate_format_matches_chrono_item_check() {
         let mut p = String::new();
         for _ in 0..len {
             p.push_str(match r.below(4) {
-                0 => r.pick(ODD),
-                1 => r.pick(&["a", " ", "é", "-", "%e", "%-d"]),
-                _ => r.pick(PIECES),
+                0 => r.pick_str(ODD),
+                1 => r.pick_str(&["a", " ", "é", "-", "%e", "%-d"]),
+                _ => r.pick_str(PIECES),
             });
         }
         // chrono accepts `%#z` as an item but fails (and `to_string` panics) when writing it.

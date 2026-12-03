@@ -23,4 +23,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.74.0
-      - run: cargo build --all-features
+      # The suite, not just the library: test code is where 1.74 broke.
+      - run: cargo test --all-features
