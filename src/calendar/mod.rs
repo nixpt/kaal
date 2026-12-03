@@ -1,10 +1,11 @@
 //! Calendar systems other than Gregorian.
 //!
-//! Every type here converts through [`Date`], so the calendar date and the
-//! Gregorian date always denote the same day: nothing is approximated and no
-//! day is skipped. Years use no era of their own unless the calendar has one
-//! (Japanese eras, Bikram Sambat); `Julian` follows astronomical numbering,
-//! where year 0 exists and `-1` is 2 BC, as [`Date`] does.
+//! Every type here converts through [`Date`], so a calendar date and its
+//! Gregorian date always denote the same day: the conversion is exact and no
+//! day is skipped. Years are the calendar's own year numbers, except
+//! [`JapaneseEra`], which pairs a Gregorian year with an era; `Julian` follows
+//! astronomical numbering, where year 0 exists and `-1` is 2 BC, as [`Date`]
+//! does.
 //!
 //! ```
 //! use kaal::calendar::{BikramSambat, Calendar, Julian};
@@ -39,7 +40,9 @@ use core::str::FromStr;
 ///
 /// The two directions are exact inverses on every representable day: if
 /// `calendar.to_gregorian()` is `Some(d)`, then `Self::from_gregorian(d)`
-/// returns the original value.
+/// returns the original value. [`Islamic`] is the one exception, because it
+/// carries an epoch: `from_gregorian` builds the civil epoch, while
+/// [`Islamic::from_gregorian_in`] round-trips either epoch.
 pub trait Calendar {
     /// The Gregorian date for this calendar date, or `None` when the date does
     /// not exist or falls outside the representable range.
@@ -47,6 +50,9 @@ pub trait Calendar {
 
     /// This calendar's date for `date`, or `None` when the calendar does not
     /// cover that day.
+    ///
+    /// For [`Islamic`] this builds the civil epoch; use
+    /// [`Islamic::from_gregorian_in`] for the astronomical epoch.
     fn from_gregorian(date: Date) -> Option<Self>
     where
         Self: Sized;
@@ -492,6 +498,9 @@ impl IslamicEpoch {
 ///
 /// Years count from the Hijra, months run Muharram (1) to Dhu al-Hijjah (12):
 /// `1445-09-01` (Ramadan) is `2024-03-11` in the civil epoch.
+///
+/// [`Calendar::from_gregorian`] builds the civil epoch; use
+/// [`Islamic::from_gregorian_in`] for the astronomical one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Islamic {
     epoch: IslamicEpoch,
@@ -634,9 +643,10 @@ const PERSIAN_LEAP_RESIDUES: [i64; 8] = [1, 5, 9, 13, 17, 22, 26, 30];
 /// A date in the Persian Solar Hijri calendar, using the 33-year arithmetic
 /// rule.
 ///
-/// The year starts at the vernal equinox and the first six months have 31 days,
-/// the next five 30, and Esfand 29, or 30 in a leap year. Leap years are the
-/// years whose remainder modulo 33 is 1, 5, 9, 13, 17, 22, 26 or 30.
+/// The arithmetic year starts on a fixed new-year day that approximates the
+/// vernal equinox. The first six months have 31 days, the next five 30, and
+/// Esfand 29, or 30 in a leap year. Leap years are the years whose remainder
+/// modulo 33 is 1, 5, 9, 13, 17, 22, 26 or 30.
 ///
 /// This is the arithmetic rule, not the observational calendar that Iran
 /// publishes: it can be a day away from the official Nowruz, and is here for
@@ -766,7 +776,7 @@ fn persian_days_in_month(year: i64, month: i64) -> i64 {
 /// Months are solar and start at the sun's passage into a zodiac sign, so their
 /// length varies from year to year between 29 and 32 days and cannot be
 /// computed: this crate carries the published table for BS 1975 to 2100
-/// (1918-04-13 to 2101-04-13), from the Nepal Panchanga Nirnayak Samiti values
+/// (1918-04-13 to 2044-04-12), from the Nepal Panchanga Nirnayak Samiti values
 /// as published by `nepali-datetime` (MIT). Outside that range the conversions
 /// return `None`.
 ///
@@ -1330,5 +1340,75 @@ mod tests {
             let persian = Persian::from_gregorian(gregorian).unwrap();
             assert_eq!(persian.to_gregorian(), Some(gregorian));
         }
+    }
+
+    #[test]
+    fn islamic_cycle_boundaries() {
+        let start = Islamic::from_ymd(IslamicEpoch::Civil, 1, 1, 1)
+            .unwrap()
+            .to_gregorian()
+            .unwrap()
+            .days_since_epoch();
+        assert_eq!(
+            Date::from_days_since_epoch(start).unwrap(),
+            date(622, 7, 19)
+        );
+        // The 30-year civil cycle is 10631 days, and year 30 is common.
+        assert_eq!(
+            Islamic::from_gregorian(Date::from_days_since_epoch(start + 10_630).unwrap()),
+            Islamic::from_ymd(IslamicEpoch::Civil, 30, 12, 29)
+        );
+        assert_eq!(
+            Islamic::from_gregorian(Date::from_days_since_epoch(start + 10_631).unwrap()),
+            Islamic::from_ymd(IslamicEpoch::Civil, 31, 1, 1)
+        );
+        for offset in 0..10_631 {
+            let gregorian = Date::from_days_since_epoch(start + offset).unwrap();
+            let islamic = Islamic::from_gregorian(gregorian).unwrap();
+            assert_eq!(islamic.to_gregorian(), Some(gregorian));
+        }
+    }
+
+    #[test]
+    fn persian_cycle_boundaries() {
+        let start = Persian::from_ymd(1, 1, 1)
+            .unwrap()
+            .to_gregorian()
+            .unwrap()
+            .days_since_epoch();
+        assert_eq!(
+            Date::from_days_since_epoch(start).unwrap(),
+            date(622, 3, 22)
+        );
+        // The 33-year cycle is 12053 days, and year 33 is common.
+        assert_eq!(
+            Persian::from_gregorian(Date::from_days_since_epoch(start + 12_052).unwrap()),
+            Persian::from_ymd(33, 12, 29)
+        );
+        assert_eq!(
+            Persian::from_gregorian(Date::from_days_since_epoch(start + 12_053).unwrap()),
+            Persian::from_ymd(34, 1, 1)
+        );
+        for offset in 0..12_053 {
+            let gregorian = Date::from_days_since_epoch(start + offset).unwrap();
+            let persian = Persian::from_gregorian(gregorian).unwrap();
+            assert_eq!(persian.to_gregorian(), Some(gregorian));
+        }
+    }
+
+    #[test]
+    fn bikram_sambat_range() {
+        assert_eq!(
+            BikramSambat::from_gregorian(date(1918, 4, 13)),
+            BikramSambat::from_ymd(1975, 1, 1)
+        );
+        assert_eq!(BikramSambat::from_gregorian(date(1918, 4, 12)), None);
+        assert_eq!(
+            BikramSambat::from_gregorian(date(2044, 4, 12)),
+            BikramSambat::from_ymd(2100, 12, 30)
+        );
+        assert_eq!(BikramSambat::from_gregorian(date(2044, 4, 13)), None);
+        assert_eq!(BikramSambat::from_ymd(1974, 12, 30), None);
+        assert_eq!(BikramSambat::from_ymd(2101, 1, 1), None);
     }
 }
