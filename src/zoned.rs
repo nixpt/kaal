@@ -1,6 +1,7 @@
 use crate::date::{Date, Time, Weekday};
 use crate::error::{FormatError, ParseError};
 use crate::format::{self, Fields};
+use crate::rfc2822;
 use crate::rfc3339::{self, SecondsFormat};
 use crate::{Offset, Timestamp};
 use core::cmp::Ordering;
@@ -107,6 +108,22 @@ impl Zoned {
         use_z: bool,
     ) -> fmt::Result {
         rfc3339::write(w, self, fmt, use_z)
+    }
+
+    /// Formats as RFC 2822 (`Tue, 14 Nov 2023 22:13:20 +0000`), the form
+    /// chrono's `to_rfc2822` prints.
+    ///
+    /// Panics outside years 0 to 9999, where chrono panics too.
+    pub fn to_rfc2822(&self) -> String {
+        let mut s = String::with_capacity(31);
+        let _ = rfc2822::write(&mut s, self);
+        s
+    }
+
+    /// Parses RFC 2822 exactly as chrono's `DateTime::parse_from_rfc2822` does,
+    /// obsolete zone names, comments and short years included.
+    pub fn parse_rfc2822(s: &str) -> Result<Zoned, ParseError> {
+        rfc2822::parse(s)
     }
 
     /// Parses strict RFC 3339 exactly as chrono's `DateTime::parse_from_rfc3339` does:

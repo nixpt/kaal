@@ -5,6 +5,8 @@ chrono that most programs use.
 
 - `Timestamp`, `Span`, `Date`, `Offset`, `Zoned`
 - RFC 3339 formatting and parsing with chrono's exact output and rejection rules
+- RFC 2822 formatting and parsing (`to_rfc2822`, `parse_rfc2822`), obsolete
+zones and comments included
 - a strftime subset with the `-`, `0` and `_` flags, and `parse_from_str` for dates and date-times
 - month arithmetic on `Date`, `NaiveDateTime`, `Timestamp` and `Zoned`, clamping
 the day to the end of the target month as chrono does
@@ -23,6 +25,7 @@ The suite compares kaal with chrono (a dev-dependency only) over random and
 edge-case inputs and requires byte-identical output and identical errors:
 
     cargo test --all-features
+    KAAL_SLOW_TESTS=1 cargo test --all-features   # TZ database comparison, ~25 s
     KAAL_DIFF_CASES=1000000 cargo test --release --all-features --test differential
 
 See the crate docs for the documented differences.

@@ -21,8 +21,8 @@
 //!
 //! ## Differences from chrono
 //!
-//! * RFC 3339 `:60` (a leap second) parses, as the first instant of the next
-//!   second; chrono keeps a nanosecond field above 10⁹ instead.
+//! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
+//!   the next second; chrono keeps a nanosecond field above 10⁹ instead.
 //! * `strftime`: `%C` prints the true century for every year; chrono prints
 //!   garbage outside 0..=9999.
 //! * `FromStr` (and serde `Deserialize`) accept chrono's relaxed grammar:
@@ -32,7 +32,8 @@
 //! * Month arithmetic ([`Months`], `checked_add_months` on [`Date`],
 //!   [`NaiveDateTime`], [`Timestamp`] and [`Zoned`]) clamps the day to the last
 //!   day of the target month, as chrono does.
-//! * Not provided: rounding and RFC 2822.
+//! * Not provided: rounding of date-times (chrono's `DateTime::duration_round`),
+//!   though [`Span`] has `duration_round` and `duration_trunc`.
 //! * `parse_from_str` supports the specifiers listed under
 //!   [strptime](#strptime); the others fail with an error that
 //!   [`ParseError::is_unsupported_specifier`] recognises. A leap second
@@ -41,6 +42,8 @@
 //!   range, where chrono accepts it.
 //! * `validate_format` and `format` reject `%#z`, which chrono tokenizes but
 //!   then fails to write (its `to_string` panics).
+//! * `to_rfc2822` panics outside years 0 to 9999, where chrono's formatter
+//!   panics too; there is no non-panicking form.
 //! * Local time comes from `TZ` or `/etc/localtime` and is re-read when `TZ`
 //!   changes. [`tz::TimeZoneData`] reads TZif files and POSIX rules by name or
 //!   from bytes, but there is no bundled database. A `TZ` name that cannot be
@@ -69,6 +72,7 @@ mod format;
 mod months;
 mod naive;
 mod offset;
+mod rfc2822;
 mod rfc3339;
 #[cfg(feature = "serde")]
 pub mod serde;

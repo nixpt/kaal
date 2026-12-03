@@ -548,6 +548,11 @@ impl<Tz: TimeZone> DateTime<Tz> {
     pub fn to_rfc3339(&self) -> String {
         self.z.to_rfc3339()
     }
+    /// RFC 2822 in this zone's offset; panics outside years 0 to 9999, as
+    /// chrono's formatter does.
+    pub fn to_rfc2822(&self) -> String {
+        self.z.to_rfc2822()
+    }
     /// RFC 3339 with an explicit fraction rule; `use_z` selects `Z` for a zero offset.
     pub fn to_rfc3339_opts(&self, secform: SecondsFormat, use_z: bool) -> String {
         self.z.to_rfc3339_opts(secform, use_z)
@@ -654,6 +659,13 @@ impl DateTime<Utc> {
 }
 
 impl DateTime<FixedOffset> {
+    /// Parses RFC 2822 exactly as chrono's `DateTime::parse_from_rfc2822` does.
+    pub fn parse_from_rfc2822(s: &str) -> Result<DateTime<FixedOffset>, ParseError> {
+        crate::Zoned::parse_rfc2822(s).map(|z| DateTime {
+            z,
+            tz: FixedOffset(z.offset()),
+        })
+    }
     /// Parses RFC 3339 exactly as chrono's `DateTime::parse_from_rfc3339` does.
     pub fn parse_from_rfc3339(s: &str) -> Result<DateTime<FixedOffset>, ParseError> {
         Zoned::parse_rfc3339(s).map(|z| DateTime {

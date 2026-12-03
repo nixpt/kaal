@@ -155,6 +155,15 @@ impl Timestamp {
         self.to_zoned(Offset::UTC)
             .format_named(pattern, Some("UTC"))
     }
+    /// RFC 2822 in UTC (`Tue, 14 Nov 2023 22:13:20 +0000`); panics outside
+    /// years 0 to 9999, as chrono's formatter does.
+    pub fn to_rfc2822(self) -> String {
+        self.to_zoned(Offset::UTC).to_rfc2822()
+    }
+    /// Parses RFC 2822 (any offset) and converts to UTC; see [`Zoned::parse_rfc2822`].
+    pub fn parse_rfc2822(s: &str) -> Result<Timestamp, ParseError> {
+        Zoned::parse_rfc2822(s).map(|z| z.timestamp())
+    }
     /// Parses strict RFC 3339 (any offset) and converts to UTC.
     pub fn parse_rfc3339(s: &str) -> Result<Timestamp, ParseError> {
         Zoned::parse_rfc3339(s).map(|z| z.timestamp())

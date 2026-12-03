@@ -1104,3 +1104,165 @@ fn months_match_chrono() {
     }
     report("months", n);
 }
+
+/// RFC 2822 against chrono: identical output, identical accept/reject decisions.
+#[test]
+fn rfc2822_matches_chrono() {
+    use chrono::TimeZone as _;
+
+    let mut r = Rng::new(0x2822_2822);
+    let offsets = [
+        0,
+        3600,
+        -5 * 3600,
+        5 * 3600 + 1800,
+        -3 * 3600 - 1800,
+        14 * 3600,
+        -12 * 3600,
+    ];
+    let mut compared = 0u64;
+    for _ in 0..cases() {
+        let y = r.range(1, 9999) as i32;
+        let m = r.range(1, 12) as u32;
+        let d = r.range(1, 31) as u32;
+        let Some(nd) = chrono::NaiveDate::from_ymd_opt(y, m, d) else {
+            continue;
+        };
+        let naive = nd
+            .and_hms_opt(r.below(24) as u32, r.below(60) as u32, r.below(60) as u32)
+            .unwrap();
+        let off_secs = *r.pick(&offsets);
+        let off = chrono::FixedOffset::east_opt(off_secs).unwrap();
+        let dt = off.from_local_datetime(&naive).unwrap();
+        let kz = kaal::Zoned::parse_rfc3339(&dt.to_rfc3339()).unwrap();
+
+        // Formatting, and chrono reading kaal's output and the other way round.
+        let formatted = dt.to_rfc2822();
+        assert_eq!(formatted, kz.to_rfc2822(), "format {dt:?}");
+        assert_eq!(
+            chrono::DateTime::parse_from_rfc2822(&kz.to_rfc2822())
+                .map(|d| d.to_rfc3339())
+                .map_err(|e| e.to_string()),
+            kaal::Zoned::parse_rfc2822(&formatted)
+                .map(|z| z.to_rfc3339())
+                .map_err(|e| e.to_string()),
+            "parse {formatted:?}"
+        );
+
+        // Variants chrono also accepts: no weekday, 2-digit year, obsolete zone
+        // name, extra whitespace, seconds omitted.
+        let mut variants = vec![formatted.clone()];
+        variants.push(
+            formatted
+                .split_once(", ")
+                .map_or(formatted.clone(), |(_, rest)| rest.to_string()),
+        );
+        if (1950..=2049).contains(&y) {
+            let short = format!("{:02}", y % 100);
+            let long = format!("{y:04}");
+            variants.push(formatted.replacen(&long, &short, 1));
+        }
+        let name = if off_secs == 0 {
+            Some("GMT")
+        } else if off_secs == -5 * 3600 {
+            Some("EST")
+        } else if off_secs == -4 * 3600 {
+            Some("EDT")
+        } else if off_secs == -6 * 3600 {
+            Some("CST")
+        } else if off_secs == -7 * 3600 {
+            Some("MST")
+        } else if off_secs == -8 * 3600 {
+            Some("PST")
+        } else {
+            None
+        };
+        if let Some(name) = name {
+            let numeric = format!(
+                "{}{:02}{:02}",
+                if off_secs < 0 { '-' } else { '+' },
+                off_secs.abs() / 3600,
+                off_secs.abs() / 60 % 60
+            );
+            variants.push(formatted.replacen(&numeric, name, 1));
+        }
+        variants.push(formatted.replacen(":00 ", " ", 1));
+        variants.push(formatted.replacen(", ", ",  ", 1));
+
+        for v in variants {
+            let c = chrono::DateTime::parse_from_rfc2822(&v)
+                .map(|d| d.to_rfc3339())
+                .map_err(|e| e.to_string());
+            let k = kaal::Zoned::parse_rfc2822(&v)
+                .map(|z| z.to_rfc3339())
+                .map_err(|e| e.to_string());
+            assert_eq!(c, k, "variant {v:?}");
+            compared += 1;
+        }
+    }
+
+    // The grammar corners and rejections observed in chrono.
+    for v in [
+        "Tue, 14 Nov 2023 22:13:20 +0000",
+        "14 Nov 2023 22:13:20 +0000",
+        "Tue, 14 Nov 23 22:13:20 +0000",
+        "Tue, 14 Nov 49 22:13:20 +0000",
+        "Tue, 14 Nov 50 22:13:20 +0000",
+        "14 Nov 099 22:13:20 +0000",
+        "14 Nov 999 22:13:20 +0000",
+        "14 Nov 0000 22:13:20 +0000",
+        "14 Nov 9999 22:13:20 +0000",
+        "14 Nov 10000 22:13:20 +0000",
+        "14 Nov 123456 22:13:20 +0000",
+        "TUE, 14 NOV 2023 22:13:20 GMT",
+        "tue,14 nov 2023 22:13:20 ut",
+        "Tue, 14 Nov 2023 22:13:20 Z",
+        "Tue, 14 Nov 2023 22:13:20 A",
+        "Tue, 14 Nov 2023 22:13:20 N",
+        "Tue, 14 Nov 2023 22:13:20 EST",
+        "Tue, 14 Nov 2023 22:13:20 PDT",
+        "Tue, 14 Nov 2023 22:13:20 -0000",
+        "Tue, 14 Nov 2023 22:13:20 -1230",
+        "Tue, 14 Nov 2023 22:13 +0000",
+        "Tue, 14 Nov 2023 22:13:20 +0000 (UTC)",
+        "Tue, 14 Nov 2023 22:13:20 +0000(x) (y)",
+        "Tue, 14 Nov 2023 22:13:20 +0000 (unclosed",
+        "Tue, 14 Nov 2023 22:13:20 +0000 ",
+        "Tue, 14 Nov 2023 22:13:20 +0000\t",
+        " Tue, 14 Nov 2023 22:13:20 +0000",
+        "Tue, 14 Nov 2023 22:13:20",
+        "Tue, 14 Nov 2023 22:13:20 +00:00",
+        "Tue, 14 Nov 2023 22:13:20 +00",
+        "Tue, 14 Nov 2023 22:13:20 +2400",
+        "Tue, 14 Nov 2023 22:13:20 +0599",
+        "Tue, 14 Nov 2023 22:13:20 +9999",
+        "Tue, 14 Nov 2023 24:13:20 +0000",
+        "Tue, 14 Nov 2023 22:60:20 +0000",
+        "Tue, 14 Nov 2023 22:3:20 +0000",
+        "Tue, 14 Nov 2023 2:13:20 +0000",
+        "Tue, 14 Nov 2023 22:13:2 +0000",
+        "Tue, 14 Nov 2023 22:13:20.5 +0000",
+        "Tue, 31 Feb 2023 22:13:20 +0000",
+        "Tue, 0 Nov 2023 22:13:20 +0000",
+        "Tue, 32 Nov 2023 22:13:20 +0000",
+        "Tue, 14 Foo 2023 22:13:20 +0000",
+        "Wed, 14 Nov 2023 22:13:20 +0000",
+        "Tue , 14 Nov 2023 22:13:20 +0000",
+        ", 14 Nov 2023 22:13:20 +0000",
+        "Tue, 14 Nov 2023 22:13:20 J",
+        "Tue, 14 Nov 2023 22:13:20 GMT+1",
+        "Tue, 14 Nov 2023 22:13:20 +0000,",
+        "",
+        "Tue, 14 Nov 2023 22:13:20 +0000 extra",
+    ] {
+        let c = chrono::DateTime::parse_from_rfc2822(v)
+            .map(|d| d.to_rfc3339())
+            .map_err(|e| e.to_string());
+        let k = kaal::Zoned::parse_rfc2822(v)
+            .map(|z| z.to_rfc3339())
+            .map_err(|e| e.to_string());
+        assert_eq!(c, k, "corpus {v:?}");
+        compared += 1;
+    }
+    report("rfc2822", compared);
+}
