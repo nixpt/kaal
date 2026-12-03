@@ -99,8 +99,10 @@
 //! * Rounding ([`Span`], [`Timestamp`], [`Zoned`], [`NaiveDateTime`], [`Date`]
 //!   and the compat `DateTime`) measures from the Unix epoch, halves away from
 //!   zero and truncates toward it. A [`Date`] rounds its midnight and returns
-//!   `None` when the unit leaves a time of day behind. chrono 0.4.45 no longer
-//!   exports these methods, so the rules are the last published ones.
+//!   `None` when the unit leaves a time of day behind. The method names follow
+//!   chrono's `DurationRound`, but the rules are kaal's own: a negative unit is
+//!   used as its magnitude, and the result is an `Option` where chrono returns
+//!   a `Result`.
 //! * Calendar-boundary rounding (`round_to_weekday`, `trunc_to_weekday`,
 //!   `round_to_month`, `trunc_to_month` on [`Date`], [`NaiveDateTime`] and
 //!   [`Zoned`], plus the `_in_zone` forms) has no chrono equivalent, so nothing
