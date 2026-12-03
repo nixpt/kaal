@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.74.0
-      # The suite, not just the library: test code is where 1.74 broke.
+      - uses: dtolnay/rust-toolchain@1.85.0
+      # The suite, not just the library: an MSRV bump usually breaks test code first.
       - run: cargo test --all-features
   deny:
     runs-on: ubuntu-latest

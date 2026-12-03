@@ -29,7 +29,7 @@ impl Rng {
         &items[self.below(items.len() as u64) as usize]
     }
     /// Pick a `&str`. The explicit return type keeps inference from choosing
-    /// `T = str` in `push_str` position, which older compilers (1.74) do.
+    /// `T = str` in `push_str` position, which compilers before 1.75 do.
     pub fn pick_str<'a>(&mut self, items: &'a [&'a str]) -> &'a str {
         items[self.below(items.len() as u64) as usize]
     }
