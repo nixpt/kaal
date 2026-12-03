@@ -371,14 +371,16 @@ pub trait TimeZone: Clone + Sized {
     /// The instant `secs` + `nsecs` after the epoch in this zone.
     fn timestamp_opt(&self, secs: i64, nsecs: u32) -> LocalResult<DateTime<Self>> {
         match Timestamp::new(secs, nsecs) {
-            Some(ts) => LocalResult::Single(DateTime::from_parts(ts, self.clone())),
+            Some(ts) => DateTime::try_from_parts(ts, self.clone())
+                .map_or(LocalResult::None, LocalResult::Single),
             None => LocalResult::None,
         }
     }
     /// Milliseconds after the epoch in this zone.
     fn timestamp_millis_opt(&self, ms: i64) -> LocalResult<DateTime<Self>> {
         match Timestamp::from_millis(ms) {
-            Some(ts) => LocalResult::Single(DateTime::from_parts(ts, self.clone())),
+            Some(ts) => DateTime::try_from_parts(ts, self.clone())
+                .map_or(LocalResult::None, LocalResult::Single),
             None => LocalResult::None,
         }
     }
@@ -405,7 +407,7 @@ pub trait TimeZone: Clone + Sized {
         let local_secs = date.days_since_epoch() * 86_400 + time.secs_of_day() as i64;
         let make = |off: Offset| {
             Zoned::from_civil(date, time, off)
-                .map(|z| DateTime::from_parts(z.timestamp(), self.clone()))
+                .and_then(|z| DateTime::try_from_parts(z.timestamp(), self.clone()))
         };
         match self.offsets_for_local(local_secs) {
             (Some(a), Some(b)) if a == b => make(a).map_or(LocalResult::None, LocalResult::Single),
@@ -488,11 +490,18 @@ pub struct DateTime<Tz: TimeZone> {
 }
 
 impl<Tz: TimeZone> DateTime<Tz> {
-    fn from_parts(ts: Timestamp, tz: Tz) -> DateTime<Tz> {
-        DateTime {
-            z: Zoned::new(ts, tz.offset_for(ts)),
+    /// `None` when the instant seen from the zone's offset would put the local
+    /// date outside the supported years.
+    fn try_from_parts(ts: Timestamp, tz: Tz) -> Option<DateTime<Tz>> {
+        Some(DateTime {
+            z: Zoned::checked_new(ts, tz.offset_for(ts))?,
             tz,
-        }
+        })
+    }
+
+    /// Panics where [`try_from_parts`](Self::try_from_parts) is `None`.
+    fn from_parts(ts: Timestamp, tz: Tz) -> DateTime<Tz> {
+        DateTime::try_from_parts(ts, tz).expect("instant is out of range for the zone's offset")
     }
 
     /// Whole seconds since the epoch.
@@ -533,6 +542,11 @@ impl<Tz: TimeZone> DateTime<Tz> {
         self.tz.clone()
     }
     /// The same instant in another zone.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the zone's offset puts the local date outside the
+    /// supported years, which only happens within a day of the range ends.
     pub fn with_timezone<Tz2: TimeZone>(&self, tz: &Tz2) -> DateTime<Tz2> {
         DateTime::from_parts(self.z.timestamp(), tz.clone())
     }
@@ -589,14 +603,14 @@ impl<Tz: TimeZone> DateTime<Tz> {
         self.z
             .timestamp()
             .checked_add(rhs)
-            .map(|ts| DateTime::from_parts(ts, self.tz))
+            .and_then(|ts| DateTime::try_from_parts(ts, self.tz))
     }
     /// Subtracts a span; `None` out of range.
     pub fn checked_sub_signed(self, rhs: Duration) -> Option<DateTime<Tz>> {
         self.z
             .timestamp()
             .checked_sub(rhs)
-            .map(|ts| DateTime::from_parts(ts, self.tz))
+            .and_then(|ts| DateTime::try_from_parts(ts, self.tz))
     }
     /// Adds calendar months, keeping the local clock time and clamping the day
     /// to the end of the target month.
@@ -618,7 +632,7 @@ impl<Tz: TimeZone> DateTime<Tz> {
         self.z
             .timestamp()
             .duration_round(duration)
-            .map(|ts| DateTime::from_parts(ts, self.tz))
+            .and_then(|ts| DateTime::try_from_parts(ts, self.tz))
     }
 
     /// Rounds the instant toward the epoch to a multiple of `duration`; `None`
@@ -627,7 +641,7 @@ impl<Tz: TimeZone> DateTime<Tz> {
         self.z
             .timestamp()
             .duration_trunc(duration)
-            .map(|ts| DateTime::from_parts(ts, self.tz))
+            .and_then(|ts| DateTime::try_from_parts(ts, self.tz))
     }
 
     fn shift_months(self, months: i64) -> Option<DateTime<Tz>> {
@@ -637,7 +651,7 @@ impl<Tz: TimeZone> DateTime<Tz> {
         let tz = self.tz.clone();
         let make = move |off: crate::Offset| {
             crate::Zoned::from_civil(date, time, off)
-                .map(|z| DateTime::from_parts(z.timestamp(), tz.clone()))
+                .and_then(|z| DateTime::try_from_parts(z.timestamp(), tz.clone()))
         };
         match self.tz.offsets_for_local(local_secs) {
             (Some(a), Some(b)) if a == b => make(a),
@@ -665,15 +679,15 @@ impl DateTime<Utc> {
 
     /// `secs` and `nsecs` since the epoch; `None` out of range.
     pub fn from_timestamp(secs: i64, nsecs: u32) -> Option<DateTime<Utc>> {
-        Timestamp::new(secs, nsecs).map(|ts| DateTime::from_parts(ts, Utc))
+        Timestamp::new(secs, nsecs).and_then(|ts| DateTime::try_from_parts(ts, Utc))
     }
     /// Milliseconds since the epoch.
     pub fn from_timestamp_millis(ms: i64) -> Option<DateTime<Utc>> {
-        Timestamp::from_millis(ms).map(|ts| DateTime::from_parts(ts, Utc))
+        Timestamp::from_millis(ms).and_then(|ts| DateTime::try_from_parts(ts, Utc))
     }
     /// Microseconds since the epoch.
     pub fn from_timestamp_micros(us: i64) -> Option<DateTime<Utc>> {
-        Timestamp::from_micros(us).map(|ts| DateTime::from_parts(ts, Utc))
+        Timestamp::from_micros(us).and_then(|ts| DateTime::try_from_parts(ts, Utc))
     }
     /// Nanoseconds since the epoch.
     pub fn from_timestamp_nanos(ns: i64) -> DateTime<Utc> {
@@ -925,13 +939,25 @@ impl<'de> ::serde::Deserialize<'de> for DateTime<FixedOffset> {
 #[cfg(feature = "serde")]
 impl<'de> ::serde::Deserialize<'de> for DateTime<Utc> {
     fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
-        Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Utc))
+        Timestamp::deserialize(d).and_then(|ts| {
+            DateTime::try_from_parts(ts, Utc).ok_or_else(|| {
+                <D::Error as ::serde::de::Error>::custom(
+                    "instant is out of range for the zone's offset",
+                )
+            })
+        })
     }
 }
 #[cfg(all(feature = "serde", feature = "std"))]
 impl<'de> ::serde::Deserialize<'de> for DateTime<Local> {
     fn deserialize<D: ::serde::Deserializer<'de>>(d: D) -> Result<DateTime<Local>, D::Error> {
-        Timestamp::deserialize(d).map(|ts| DateTime::from_parts(ts, Local))
+        Timestamp::deserialize(d).and_then(|ts| {
+            DateTime::try_from_parts(ts, Local).ok_or_else(|| {
+                <D::Error as ::serde::de::Error>::custom(
+                    "instant is out of range for the zone's offset",
+                )
+            })
+        })
     }
 }
 #[cfg(feature = "serde")]

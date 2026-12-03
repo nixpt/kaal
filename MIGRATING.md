@@ -79,7 +79,7 @@ for code that already speaks chrono.
 | `dt.with_timezone(&tz)` | `Timestamp::to_zoned(offset)`; `compat::DateTime::with_timezone` |
 | `dt.signed_duration_since(other)` | `Timestamp::signed_duration_since` (or `-` between instants) |
 | `dt + TimeDelta` | `t + Span`, `t - Span`; the checked forms are `checked_add`/`checked_sub` |
-| `dt.checked_add_signed(d)` | `Timestamp::checked_add(span)` / `checked_sub(span)` |
+| `dt.checked_add_signed(d)` | `Timestamp::checked_add(span)` / `checked_sub(span)`; also on `Zoned` and `NaiveDateTime` (fixed spans, no DST) |
 | `dt.duration_round(unit)`, `dt.duration_trunc(unit)` | The same methods with a `Span` unit on `Timestamp`, `Zoned`, `NaiveDateTime`, `Date` and `compat::DateTime` |
 | `date.checked_add_months(Months::new(n))` | `Date::checked_add_months(n as i64)`; compat takes `Months` |
 | `NaiveDateTime::parse_from_str(s, fmt)` | The same name; specifiers below |

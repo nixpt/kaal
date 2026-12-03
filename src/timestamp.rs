@@ -3,6 +3,7 @@ use crate::civil;
 use crate::date::{MAX_YEAR, MIN_YEAR};
 use crate::error::ParseError;
 use crate::heap::*;
+use crate::naive::NaiveDateTime;
 use crate::rfc3339::SecondsFormat;
 use crate::span::Span;
 use crate::zoned::Zoned;
@@ -168,6 +169,24 @@ impl Timestamp {
     /// The same instant seen from `offset`.
     pub fn to_zoned(self, offset: Offset) -> Zoned {
         Zoned::new(self, offset)
+    }
+
+    /// The same instant as a civil date and time in UTC.
+    ///
+    /// The inverse of [`NaiveDateTime::and_utc`].
+    ///
+    /// ```
+    /// use kaal::{Date, Time, Timestamp};
+    ///
+    /// let t = Timestamp::parse_rfc3339("2024-02-29T12:34:56Z").unwrap();
+    /// let dt = t.to_naive_utc();
+    /// assert_eq!(dt.date(), Date::from_ymd(2024, 2, 29).unwrap());
+    /// assert_eq!(dt.time(), Time::from_hms_nano(12, 34, 56, 0).unwrap());
+    /// assert_eq!(dt.and_utc(), t);
+    /// ```
+    pub fn to_naive_utc(self) -> NaiveDateTime {
+        let z = self.to_zoned(Offset::UTC);
+        NaiveDateTime::new(z.date(), z.time())
     }
 
     /// RFC 3339 with `+00:00` for UTC, like chrono's `to_rfc3339()` on `DateTime<Utc>`.

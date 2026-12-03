@@ -283,7 +283,7 @@ pub(crate) fn parse(s: &str) -> Result<Zoned, ParseError> {
     let local = date.days_since_epoch() * 86_400 + hour * 3600 + minute * 60 + second;
     let ts =
         Timestamp::from_secs(local - offset_secs as i64 + carry).ok_or(ParseError::OUT_OF_RANGE)?;
-    Ok(Zoned::new(ts, offset))
+    Zoned::checked_new(ts, offset).ok_or(ParseError::OUT_OF_RANGE)
 }
 
 #[cfg(test)]

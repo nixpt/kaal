@@ -23,3 +23,19 @@ below predate this file.
   digits are read to 18 places and the total is truncated toward zero to a
   whole nanosecond. A leading `+`/`-` sign and lowercase designators are
   accepted as extensions beyond ISO 8601.
+- Fixed-span arithmetic on `NaiveDateTime` and `Zoned`: `+`, `-`, `+=`, `-=`,
+  `checked_add`, `checked_sub` and `signed_duration_since`. A day is 86,400
+  seconds and the offset is kept; daylight-saving rules are not consulted.
+- `Zoned::checked_new` and `Zoned::checked_with_offset`, which return `None`
+  where `Zoned::new` and `Zoned::with_offset` panic, and
+  `Timestamp::to_naive_utc`.
+
+### Changed
+
+- A `Zoned` can no longer hold a local date outside the supported years.
+  `Zoned::new(Timestamp::MAX, +14:00)` used to build a value whose local date
+  was past the last year; it now panics, as do `Zoned::with_offset`,
+  `Timestamp::to_zoned` and `compat::DateTime::with_timezone` for the same
+  inputs. The `Option`-returning paths return `None`, and the RFC 3339 and
+  RFC 2822 parsers return an out-of-range error (for example
+  `+262142-12-31T23:59:60+14:00`).
