@@ -8,9 +8,9 @@ migrations are a dependency swap plus a `use` line.
 
 ## The swap
 
-```toml
-[dependencies]
-- chrono = { version = "0.3", features = ["serde"] }
+```diff
+ [dependencies]
+- chrono = { version = "0.4", features = ["serde"] }
 + kaal = { version = "0.3", features = ["serde"] }
 ```
 
@@ -35,7 +35,7 @@ kaal = { version = "0.3", default-features = false, features = ["serde"] }
 | Feature | Default | What it adds |
 |---|---|---|
 | `std` | yes | `kaal::tz` (TZif/POSIX local zones), `compat::Local`, `Timestamp::now`, `From<SystemTime>`/`Span::from_std`/`to_std`, and the `Local` serde impl |
-| `serde` | no | `Serialize`/`Deserialize` for `Timestamp`, `Zoned`, `Date`, `Span` and the compat types, wire-compatible with chrono's, plus `ts_seconds`, `ts_milliseconds`, `ts_microseconds`, `ts_nanoseconds` and their `_option` variants. chrono calls the last two `ts_micros` and `ts_nanos` |
+| `serde` | no | `Serialize`/`Deserialize` for `Timestamp`, `Zoned`, `Date`, `Span` and the compat types, wire-compatible with chrono's, plus `ts_seconds`, `ts_milliseconds`, `ts_microseconds`, `ts_nanoseconds` and their `_option` variants, under the same names as chrono |
 
 With `default-features = false` the crate is `#![no_std]` and needs only `alloc`.
 Nothing then reads the clock, the environment or the filesystem: build the
@@ -75,7 +75,7 @@ for code that already speaks chrono.
 | `DateTime::parse_from_rfc2822(s)` | `Zoned::parse_rfc2822(s)` |
 | `dt.to_rfc2822()` | `Zoned::to_rfc2822()`, `Timestamp::to_rfc2822()` |
 | `dt.format("%Y-%m-%d")` | `Zoned::format(pattern) -> Result<String, FormatError>` |
-| `dt.timestamp()`, `timestamp_millis()` | The same names on `Timestamp`, `Zoned` and `compat::DateTime` |
+| `dt.timestamp()`, `timestamp_millis()` | The same names on `compat::DateTime`; on `Timestamp` use `as_secs`, `as_millis`, `as_micros` or `as_nanos_opt`, and `Zoned::timestamp()` returns a `Timestamp` |
 | `dt.with_timezone(&tz)` | `Timestamp::to_zoned(offset)`; `compat::DateTime::with_timezone` |
 | `dt.signed_duration_since(other)` | `Timestamp::signed_duration_since` (or `-` between instants) |
 | `dt + TimeDelta` | `t + Span`, `t - Span`; the checked forms are `checked_add`/`checked_sub` |
@@ -91,8 +91,7 @@ for code that already speaks chrono.
   second (RFC 3339, RFC 2822 and strptime); chrono keeps a nanosecond field
   above 10⁹. A leap second therefore prints as `:00` of the next second.
 * **A bundled time-zone database.** Local zones come from `TZ` or
-  `/etc/localtime`. A `TZ` name that cannot be found means UTC, as in glibc;
-  chrono guesses a fixed offset instead.
+  `/etc/localtime`. A `TZ` name that cannot be found means UTC, as in glibc.
 * **Zone-aware calendar arithmetic.** `Zoned` holds a fixed offset, so month
   arithmetic never crosses a DST transition and never has to reject an ambiguous
   local time. `compat::DateTime<Tz>` does resolve through the zone and returns
@@ -101,7 +100,7 @@ for code that already speaks chrono.
   `chrono_tz` equivalent; use `tz::TimeZoneData` (TZif or POSIX rules) with
   `Offset` yourself.
 * **`%#z`** is rejected by `format`/`validate_format`, because chrono tokenizes
-  it but panics when writing it. `%C` prints the true century for every year.
+  it but fails when writing it (`to_string` panics). `%C` prints the true century for every year.
 * **Round-tripping chrono's formatter quirks** in `strptime`: the supported
   specifiers are listed in the crate docs; the rest fail with
   `ParseError::is_unsupported_specifier()`.
@@ -114,8 +113,10 @@ for code that already speaks chrono.
 * `to_rfc2822` panics outside years 0 to 9999, as chrono's does. There is no
   non-panicking form.
 * Rounding (`duration_round`, `duration_trunc`) is measured from the Unix epoch,
-  halves away from zero and truncates toward the epoch. chrono 0.4.45 no longer
-  exports these methods, so the rules are the last published ones.
+  halves away from zero and truncates toward the epoch. chrono's `DurationRound`
+  returns a `Result` and errors on a zero or negative duration; kaal returns an
+  `Option`, gives `None` for a zero unit and uses a negative unit as its
+  magnitude.
 * serde output is byte-identical to chrono's for the supported formats; the
   `ts_*` modules read and write integers, not strings.
 
@@ -127,7 +128,7 @@ no equivalent for: `round_to_weekday`, `trunc_to_weekday`, `round_to_month` and
 month rounding sends the midpoint (the 15th of a 28-day February, the 16th of a
 30-day month) to the later month. `NaiveDateTime` and `Zoned` have the same four
 methods: they move only the date, keeping the time of day, and a `Zoned` keeps
-its fixed offset too. With `std`, the `_in_zone` variants take a
+its fixed offset too. With `std`, `Zoned` also has `_in_zone` variants that take a
 `tz::TimeZoneData`, follow that zone's offset for the new date, and return `None`
 when the rounded wall time lands in a DST gap or a repeated hour.
 
