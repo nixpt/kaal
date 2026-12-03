@@ -167,6 +167,12 @@ impl Timestamp {
     }
 
     /// The same instant seen from `offset`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the local date and time at `offset` would fall outside the
+    /// supported years, as for [`Timestamp::MAX`] at a positive offset. Use
+    /// [`Zoned::checked_new`] to get `None` instead.
     pub fn to_zoned(self, offset: Offset) -> Zoned {
         Zoned::new(self, offset)
     }

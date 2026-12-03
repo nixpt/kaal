@@ -700,7 +700,8 @@ pub(crate) fn parse_date(s: &str, fmt: &str) -> Result<Date, ParseError> {
     parse_items(s, fmt)?.date()
 }
 
-/// Parses the time fields of `s` by `fmt`; date fields are checked but ignored.
+/// Parses the time fields of `s` by `fmt`; date fields are parsed but neither
+/// validated nor used, as for chrono's `NaiveTime`.
 ///
 /// A leap second (`:60`) carries into the following second, as it does for a
 /// date and time. A time of day has no date to carry into, so a carry past
