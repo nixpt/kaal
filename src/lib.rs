@@ -169,7 +169,7 @@ pub mod tz;
 mod zoned;
 
 pub use date::{Date, IsoWeek, Time, Weekday};
-pub use error::{FormatError, OutOfRangeError, ParseError};
+pub use error::{FormatError, OutOfRangeError, ParseError, SpanParseError};
 pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;
