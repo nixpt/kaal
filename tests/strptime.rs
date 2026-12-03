@@ -11,13 +11,14 @@ const PIECES: &[&str] = &[
     "%Y", "%y", "%m", "%d", "%e", "%H", "%k", "%I", "%l", "%M", "%S", "%f", "%.f", "%.3f", "%.6f",
     "%.9f", "%3f", "%6f", "%9f", "%b", "%h", "%B", "%a", "%A", "%j", "%p", "%P", "%z", "%:z",
     "%::z", "%:::z", "%Z", "%n", "%t", "%%", "%D", "%F", "%R", "%T", "%X", "%c", "%x", "%r", "%v",
-    "%-d", "%_H", "%0e", "%-m", "%0j", "%-I", "%_S", "-", "/", ":", " ", "T", "  ", "x", ".", ",",
+    "%s", "%-d", "%_H", "%0e", "%-m", "%0j", "%-I", "%_S", "-", "/", ":", " ", "T", "  ", "x", ".",
+    ",",
 ];
 
 /// Specifiers that must error in chrono's tokenizer, or that kaal does not support.
 const ODD: &[&str] = &[
-    "%Q", "%", "%:", "%.", "%3", "%-a", "%-F", "%_z", "%#m", "%#z", "%C", "%s", "%U", "%W", "%V",
-    "%G", "%g", "%q", "%u", "%w", "%+", "%-C", "%0s", "%%%", "%.5f", "%.f3",
+    "%Q", "%", "%:", "%.", "%3", "%-a", "%-F", "%_z", "%#m", "%#z", "%C", "%U", "%W", "%V", "%G",
+    "%g", "%q", "%u", "%w", "%+", "%-C", "%0s", "%-s", "%_s", "%%%", "%.5f", "%.f3",
 ];
 
 const MONTHS: [&str; 12] = [
@@ -127,6 +128,29 @@ fn fragment(r: &mut Rng, piece: &str, f: &Fields) -> String {
         (_, "M") => num(f.mi as i64, 2, r),
         (_, "S") => num(f.s as i64, 2, r),
         (_, "j") => num(f.ord as i64, 3, r),
+        (_, "s") => match r.below(8) {
+            0 => format!("{}", r.range(0, 4_000_000_000)),
+            1 => format!("{}", r.range(0, 9_000_000_000_000_000)),
+            2 => "9223372036854775807".to_string(),
+            3 => "9223372036854775808".to_string(),
+            4 => format!("{}", r.range(0, 8_300_000_000_000_000)),
+            _ => {
+                // Usually the timestamp of the fields, so that resolution succeeds.
+                let day = chrono::NaiveDate::from_ymd_opt(f.y, f.mo, f.d.min(28)).map_or(0, |d| {
+                    d.signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
+                        .num_days()
+                });
+                let ts = day * 86_400
+                    + (f.h * 3600 + f.mi * 60 + f.s.min(59)) as i64
+                    + if f.s >= 60 { r.range(0, 1) } else { 0 };
+                let ts = ts + if r.below(6) == 0 { r.range(-2, 2) } else { 0 };
+                if ts < 0 {
+                    format!("{}", -ts)
+                } else {
+                    format!("{ts}")
+                }
+            }
+        },
         (_, "f") => format!("{:09}", f.ns),
         (".f", _) | (".3f", _) | (".6f", _) | (".9f", _) => {
             let n = match piece {
@@ -413,6 +437,55 @@ fn parse_from_str_fixed_vectors() {
         ("70-01-01 00:00:00", "%y-%m-%d %H:%M:%S"),
         ("2023-11-14 22:13:20 trailing", "%Y-%m-%d %H:%M:%S"),
         ("2023-11-14 22:13:20", "%Y-%m-%d %H:%M:%S %Q"),
+        // %s: alone, with fields that agree or conflict, leap seconds, range and sign.
+        ("1700000000", "%s"),
+        ("  1700000000", "%s"),
+        ("0", "%s"),
+        ("-5", "%s"),
+        ("+5", "%s"),
+        ("1700000000 x", "%s"),
+        ("9223372036854775807", "%s"),
+        ("9223372036854775808", "%s"),
+        ("8300000000000000", "%s"),
+        ("1700000000.123456789", "%s.%f"),
+        ("1700000000.5", "%s%.f"),
+        ("1700000000 22:13:20", "%s %H:%M:%S"),
+        ("1700000000 22:13:21", "%s %H:%M:%S"),
+        ("2023-11-14 22:13:20 1700000000", "%Y-%m-%d %H:%M:%S %s"),
+        ("2023-11-14 22:13:20 1700000001", "%Y-%m-%d %H:%M:%S %s"),
+        ("1700000000 2023-11-14", "%s %Y-%m-%d"),
+        ("1700000000 2023-11-14", "%s %Y-%j"),
+        ("1700000000 14", "%s %d"),
+        ("1700000000 22:13", "%s %H:%M"),
+        ("1700000000 :13", "%s :%M"),
+        ("1700000000 20", "%s %S"),
+        ("1700000000 21", "%s %S"),
+        ("1700000000 60", "%s %S"),
+        ("1483228799 2016-12-31 23:59:60", "%s %Y-%m-%d %H:%M:%S"),
+        ("1483228800 2016-12-31 23:59:60", "%s %Y-%m-%d %H:%M:%S"),
+        ("1483228801 2016-12-31 23:59:60", "%s %Y-%m-%d %H:%M:%S"),
+        ("1483228799 59 60", "%s %M %S"),
+        ("1483228800 60", "%s %S"),
+        ("1483228801 60", "%s %S"),
+        ("1700000000 1 2", "%s %s %s"),
+        ("1700000000 1700000000", "%s %s"),
+        ("1700000000 1700000001", "%s %s"),
+        ("1700000000 PM", "%s %p"),
+        ("1700000000 10 PM", "%s %I %p"),
+        ("1700000000 2023", "%s %Y"),
+        ("1700000000 24", "%s %y"),
+        ("1700000000 Tue", "%s %a"),
+        ("1700000000 Wed", "%s %a"),
+        ("1700000000 +0100", "%s %z"),
+        ("1700000000 +01:00", "%s %:z"),
+        ("-1", "%-s"),
+        ("1700000000", "%-s"),
+        ("1700000000", "%0s"),
+        ("1700000000", "%_s"),
+        ("7258118400", "%s"),
+        ("8210298412799", "%s"),
+        ("8210298412800", "%s"),
+        ("12345678901234", "%s"),
     ];
     let mut t = Tally::default();
     for (s, f) in cases {
@@ -423,12 +496,12 @@ fn parse_from_str_fixed_vectors() {
 
 #[test]
 fn unsupported_specifiers_are_reported_as_such() {
-    for f in ["%s", "%U", "%C", "%+", "%G"] {
+    for f in ["%U", "%C", "%+", "%G", "%q", "%w"] {
         let e = k::NaiveDateTime::parse_from_str("1", f).unwrap_err();
         assert!(e.is_unsupported_specifier(), "{f}: {e}");
     }
     // Before the unsupported item, an earlier failure wins, as it does in chrono.
-    let e = k::NaiveDateTime::parse_from_str("x", "%Y %s").unwrap_err();
+    let e = k::NaiveDateTime::parse_from_str("x", "%Y %U").unwrap_err();
     assert!(!e.is_unsupported_specifier());
 }
 

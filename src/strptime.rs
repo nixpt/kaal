@@ -5,10 +5,10 @@
 //! a date and a time with the same consistency checks and error kinds.
 //!
 //! Supported: `%Y %y %m %d %e %H %k %I %l %M %S %f %.f %.3f %.6f %.9f %3f %6f
-//! %9f %b %h %B %a %A %j %p %P %z %:z %::z %:::z %Z %n %t %%` and the composites
+//! %9f %b %h %B %a %A %j %p %P %s %z %:z %::z %:::z %Z %n %t %%` and the composites
 //! `%D %F %R %T %X %c %x %r %v`, with chrono's padding flags (accepted and
 //! ignored when parsing). The other specifiers chrono knows (`%C %G %g %U %V
-//! %W %q %s %u %w %+ %#z`) fail with [`ParseError::is_unsupported_specifier`].
+//! %W %q %u %w %+ %#z`) fail with [`ParseError::is_unsupported_specifier`].
 
 use crate::date::Weekday;
 use crate::error::ParseError;
@@ -27,6 +27,7 @@ enum Num {
     Minute,
     Second,
     Nanosecond,
+    Timestamp,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,7 +111,8 @@ fn spec_items(spec: char) -> Option<(Vec<Item<'static>>, bool)> {
         'z' => one(Fx(F::Offset)),
         '%' => multi(vec![L("%")]),
         // numeric in chrono but not supported here
-        'C' | 'G' | 'g' | 'U' | 'V' | 'W' | 'q' | 's' | 'u' | 'w' => one(Item::Unsupported),
+        'C' | 'G' | 'g' | 'U' | 'V' | 'W' | 'q' | 'u' | 'w' => one(Item::Unsupported),
+        's' => one(N(Timestamp)),
         // not numeric in chrono
         '+' => multi(vec![Item::Unsupported]),
         _ => None,
@@ -236,6 +238,9 @@ fn tokenize(fmt: &str) -> Vec<Item<'_>> {
     out
 }
 
+/// `(hour, minute, second, nanos)`; `nanos` is 10⁹ or more for a leap second.
+type Hms = (u32, u32, u32, u32);
+
 #[derive(Default)]
 struct Parsed {
     year: Option<i32>,
@@ -250,6 +255,7 @@ struct Parsed {
     second: Option<u32>,
     nanosecond: Option<u32>,
     offset: Option<i32>,
+    timestamp: Option<i64>,
 }
 
 fn consistent<T: PartialEq>(old: &mut Option<T>, new: T) -> Result<(), ParseError> {
@@ -293,6 +299,7 @@ impl Parsed {
             Num::Minute => consistent(&mut self.minute, range(v, 0, 59)? as u32),
             Num::Second => consistent(&mut self.second, range(v, 0, 60)? as u32),
             Num::Nanosecond => consistent(&mut self.nanosecond, range(v, 0, 999_999_999)? as u32),
+            Num::Timestamp => consistent(&mut self.timestamp, v),
         }
     }
 
@@ -338,6 +345,62 @@ impl Parsed {
             return Err(ParseError::NOT_ENOUGH);
         };
         Ok(date)
+    }
+
+    /// Fills the missing fields from a timestamp (offset 0) and resolves them again, as chrono does.
+    fn resolve_with_timestamp(
+        &self,
+        ts: i64,
+        date: Result<Date, ParseError>,
+        time: Result<Hms, ParseError>,
+    ) -> Result<(Date, Hms), ParseError> {
+        for e in [date.err(), time.err()].into_iter().flatten() {
+            if e == ParseError::OUT_OF_RANGE || e == ParseError::IMPOSSIBLE {
+                return Err(e);
+            }
+        }
+        let mut days = ts.div_euclid(86_400);
+        let mut sod = ts.rem_euclid(86_400);
+        let mut p = Parsed {
+            year: self.year,
+            year_mod_100: self.year_mod_100,
+            month: self.month,
+            day: self.day,
+            ordinal: self.ordinal,
+            weekday: self.weekday,
+            hour_div_12: self.hour_div_12,
+            hour_mod_12: self.hour_mod_12,
+            minute: self.minute,
+            second: self.second,
+            nanosecond: self.nanosecond,
+            offset: self.offset,
+            timestamp: self.timestamp,
+        };
+        Date::from_days_since_epoch(days).ok_or(ParseError::OUT_OF_RANGE)?;
+        if p.second == Some(60) {
+            match sod % 60 {
+                59 => {}
+                0 => {
+                    // The timestamp is one second past the leap second.
+                    sod -= 1;
+                    if sod < 0 {
+                        sod += 86_400;
+                        days -= 1;
+                    }
+                }
+                _ => return Err(ParseError::IMPOSSIBLE),
+            }
+        } else {
+            consistent(&mut p.second, (sod % 60) as u32)?;
+        }
+        let date = Date::from_days_since_epoch(days).ok_or(ParseError::OUT_OF_RANGE)?;
+        consistent(&mut p.year, date.year())?;
+        consistent(&mut p.ordinal, date.ordinal())?;
+        let hour = (sod / 3600) as u32;
+        consistent(&mut p.hour_div_12, hour / 12)?;
+        consistent(&mut p.hour_mod_12, hour % 12)?;
+        consistent(&mut p.minute, (sod / 60 % 60) as u32)?;
+        Ok((p.date()?, p.time()?))
     }
 
     /// `(hour, minute, second, nanos)` with `nanos` possibly 10⁹ or more for `:60`.
@@ -394,6 +457,7 @@ fn parse_items(s: &str, fmt: &str) -> Result<Parsed, ParseError> {
                         Num::Year => 4,
                         Num::Ordinal => 3,
                         Num::Nanosecond => 9,
+                        Num::Timestamp => usize::MAX,
                         _ => 2,
                     };
                     let (r, v) = number(s, 1, width)?;
@@ -571,11 +635,22 @@ pub(crate) fn parse_date(s: &str, fmt: &str) -> Result<Date, ParseError> {
 /// the following second, so the result never holds one.
 pub(crate) fn parse_date_time(s: &str, fmt: &str) -> Result<(Date, Time), ParseError> {
     let p = parse_items(s, fmt)?;
-    let date = p.date();
-    let time = p.time();
-    let (date, (h, m, sec, nano)) = match (date, time) {
-        (Ok(d), Ok(t)) => (d, t),
-        (Err(e), _) | (_, Err(e)) => return Err(e),
+    let (date, (h, m, sec, nano)) = match (p.date(), p.time()) {
+        (Ok(d), Ok(t)) => {
+            // A given timestamp (`%s`) must agree with the fields; a leap second may be one off.
+            if let Some(given) = p.timestamp {
+                let ts = d.days_since_epoch() * 86_400 + (t.0 * 3600 + t.1 * 60 + t.2) as i64;
+                if given != ts && !(t.3 >= 1_000_000_000 && given == ts + 1) {
+                    return Err(ParseError::IMPOSSIBLE);
+                }
+            }
+            (d, t)
+        }
+        (d, t) => match p.timestamp {
+            // The fields alone are not enough: rebuild them from the timestamp.
+            Some(ts) => p.resolve_with_timestamp(ts, d, t)?,
+            None => return Err(d.err().or(t.err()).unwrap()),
+        },
     };
     let carry = (nano / 1_000_000_000) as i64;
     let nano = nano % 1_000_000_000;
