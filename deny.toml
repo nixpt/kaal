@@ -9,4 +9,5 @@
 unmaintained = "workspace"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "dev-dependency, the differential tests' reference implementation; informational advisory, no patched version" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.x is a dev-dependency only: the serde tests round-trip through a compact binary format; it never ships in kaal. Unmaintained advisory, no patched version" },
 ]
