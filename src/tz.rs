@@ -275,14 +275,28 @@ impl Cursor<'_> {
 }
 
 /// Offsets for a zone, as read from TZif data or a POSIX `TZ` string.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TimeZoneData {
     /// `(transition instant in Unix seconds, index into offsets)`, ascending.
     transitions: Vec<(i64, usize)>,
     /// Seconds east of UTC for each local time type.
     offsets: Vec<i32>,
     rule: Option<PosixRule>,
+    /// The IANA name this zone was loaded under, kept so serde can write it
+    /// back. It is not part of equality.
+    #[cfg(feature = "serde")]
+    name: Option<String>,
 }
+
+impl PartialEq for TimeZoneData {
+    fn eq(&self, other: &TimeZoneData) -> bool {
+        self.transitions == other.transitions
+            && self.offsets == other.offsets
+            && self.rule == other.rule
+    }
+}
+
+impl Eq for TimeZoneData {}
 
 fn be(b: &[u8], at: usize, n: usize) -> Result<i64, TzError> {
     let s = b
@@ -350,6 +364,8 @@ impl TimeZoneData {
             transitions: Vec::new(),
             offsets: vec![offset.as_secs()],
             rule: None,
+            #[cfg(feature = "serde")]
+            name: None,
         }
     }
 
@@ -407,6 +423,8 @@ impl TimeZoneData {
             transitions,
             offsets,
             rule,
+            #[cfg(feature = "serde")]
+            name: None,
         })
     }
 
@@ -416,6 +434,8 @@ impl TimeZoneData {
             transitions: Vec::new(),
             offsets: Vec::new(),
             rule: Some(PosixRule::parse(s)?),
+            #[cfg(feature = "serde")]
+            name: None,
         })
     }
 
@@ -488,10 +508,22 @@ impl TimeZoneData {
         }
         for dir in dirs {
             if let Ok(bytes) = std::fs::read(std::path::Path::new(&dir).join(name)) {
-                return TimeZoneData::from_tzif(&bytes);
+                #[cfg_attr(not(feature = "serde"), allow(unused_mut))]
+                let mut zone = TimeZoneData::from_tzif(&bytes)?;
+                #[cfg(feature = "serde")]
+                {
+                    zone.name = Some(String::from(name));
+                }
+                return Ok(zone);
             }
         }
         Err(TzError::new("zone not found"))
+    }
+
+    /// The IANA name this zone was loaded under with `from_name`, if any.
+    #[cfg(feature = "serde")]
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     fn from_env_value(v: &OsStr) -> TimeZoneData {
