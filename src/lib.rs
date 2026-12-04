@@ -5,7 +5,7 @@
 //! TZif database. No `unsafe`, no bundled time-zone data.
 //!
 //! The crate builds as `no_std` with `alloc`. The `std` feature, on by default,
-//! adds the `tz` module and `compat::Local`, `Timestamp::now`, the
+//! adds the `tz` and `clock` modules and `compat::Local`, `Timestamp::now`, the
 //! `std::time::SystemTime` and `std::time::Duration` conversions, and the
 //! `Local` serde impl. With `default-features = false` nothing reads the clock,
 //! the environment or the filesystem. The `rand` feature implements
@@ -123,6 +123,27 @@
 //! assert_eq!(timeline.gaps().count(), 1);
 //! ```
 //!
+//! ## Schedules and clocks
+//!
+//! A [`Schedule`] is a recurrence: every fixed [`Span`], every N months, or on a
+//! set of weekdays. Its occurrences are strictly increasing instants, and
+//! `timeline` collects a window of them into a [`Timeline`], up to
+//! [`MAX_TIMELINE_OCCURRENCES`]. The smallest step is one second. With the `std`
+//! feature, a `ZoneSchedule` runs a schedule in a `tz::TimeZoneData` and
+//! resolves daylight-saving gaps and folds; the `schedule` module documents the
+//! policy. The `clock` module (`std`) has a `Clock` trait, a real `SystemClock`,
+//! a settable `MockClock`, and `Stopwatch` and `Timer` over any clock, so
+//! tests need not sleep.
+//!
+//! ```
+//! use kaal::{Schedule, Span, Timestamp};
+//!
+//! let start = Timestamp::from_secs(0).unwrap();
+//! let every_hour = Schedule::every(Span::hours(1)).unwrap();
+//! let times: Vec<_> = every_hour.starting_at(start).take(3).collect();
+//! assert_eq!(times[2].as_secs(), 7200);
+//! ```
+//!
 //! ## Differences from chrono
 //!
 //! * RFC 3339 and RFC 2822 `:60` (a leap second) parse, as the first instant of
@@ -190,6 +211,8 @@ pub(crate) mod heap {
 
 pub mod calendar;
 mod civil;
+#[cfg(feature = "std")]
+pub mod clock;
 pub mod compat;
 mod date;
 mod error;
@@ -202,6 +225,7 @@ mod offset;
 pub mod random;
 mod rfc2822;
 mod rfc3339;
+pub mod schedule;
 #[cfg(feature = "serde")]
 pub mod serde;
 mod span;
@@ -212,6 +236,8 @@ mod timestamp;
 pub mod tz;
 mod zoned;
 
+#[cfg(feature = "std")]
+pub use clock::{Clock, Instant, MockClock, Stopwatch, SystemClock, Timer};
 pub use date::{Date, IsoWeek, Time, Weekday};
 pub use error::{FormatError, OutOfRangeError, ParseError, SpanParseError};
 pub use interval::Interval;
@@ -219,6 +245,9 @@ pub use months::Months;
 pub use naive::{NaiveDateTime, validate_format};
 pub use offset::Offset;
 pub use rfc3339::SecondsFormat;
+pub use schedule::{MAX_TIMELINE_OCCURRENCES, Occurrences, Schedule};
+#[cfg(feature = "std")]
+pub use schedule::{ZoneOccurrences, ZoneSchedule};
 pub use span::Span;
 pub use timeline::Timeline;
 pub use timestamp::Timestamp;
