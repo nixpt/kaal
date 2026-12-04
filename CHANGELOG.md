@@ -7,6 +7,8 @@ file.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
 ### Added
 
 - Optional `rand` feature (rand 0.9): `StandardUniform` for `Timestamp`, `Date`
