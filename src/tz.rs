@@ -275,14 +275,28 @@ impl Cursor<'_> {
 }
 
 /// Offsets for a zone, as read from TZif data or a POSIX `TZ` string.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TimeZoneData {
     /// `(transition instant in Unix seconds, index into offsets)`, ascending.
     transitions: Vec<(i64, usize)>,
     /// Seconds east of UTC for each local time type.
     offsets: Vec<i32>,
     rule: Option<PosixRule>,
+    /// The IANA name this zone was loaded under, kept so serde can write it
+    /// back. It is not part of equality.
+    #[cfg(feature = "serde")]
+    name: Option<String>,
 }
+
+impl PartialEq for TimeZoneData {
+    fn eq(&self, other: &TimeZoneData) -> bool {
+        self.transitions == other.transitions
+            && self.offsets == other.offsets
+            && self.rule == other.rule
+    }
+}
+
+impl Eq for TimeZoneData {}
 
 fn be(b: &[u8], at: usize, n: usize) -> Result<i64, TzError> {
     let s = b
@@ -350,6 +364,8 @@ impl TimeZoneData {
             transitions: Vec::new(),
             offsets: vec![offset.as_secs()],
             rule: None,
+            #[cfg(feature = "serde")]
+            name: None,
         }
     }
 
@@ -407,6 +423,8 @@ impl TimeZoneData {
             transitions,
             offsets,
             rule,
+            #[cfg(feature = "serde")]
+            name: None,
         })
     }
 
@@ -416,6 +434,8 @@ impl TimeZoneData {
             transitions: Vec::new(),
             offsets: Vec::new(),
             rule: Some(PosixRule::parse(s)?),
+            #[cfg(feature = "serde")]
+            name: None,
         })
     }
 
@@ -470,8 +490,13 @@ impl TimeZoneData {
 
     /// Loads a zone by name (`Europe/Berlin`) from the system zoneinfo
     /// directories, `$TZDIR` first.
+    ///
+    /// The name must look like an IANA name: `/`-separated segments of ASCII
+    /// letters, digits, `_`, `+` and `-`, none empty and none starting with
+    /// `-`. Anything else (`..`, an absolute path, a backslash, a drive
+    /// letter, a NUL) is rejected before any file is opened.
     pub fn from_name(name: &str) -> Result<TimeZoneData, TzError> {
-        if name.is_empty() || name.contains("..") || name.starts_with('/') {
+        if !is_zone_name(name) {
             return Err(TzError::new("not a zone name"));
         }
         let mut dirs: Vec<OsString> = Vec::new();
@@ -488,10 +513,22 @@ impl TimeZoneData {
         }
         for dir in dirs {
             if let Ok(bytes) = std::fs::read(std::path::Path::new(&dir).join(name)) {
-                return TimeZoneData::from_tzif(&bytes);
+                #[cfg_attr(not(feature = "serde"), allow(unused_mut))]
+                let mut zone = TimeZoneData::from_tzif(&bytes)?;
+                #[cfg(feature = "serde")]
+                {
+                    zone.name = Some(String::from(name));
+                }
+                return Ok(zone);
             }
         }
         Err(TzError::new("zone not found"))
+    }
+
+    /// The IANA name this zone was loaded under with `from_name`, if any.
+    #[cfg(feature = "serde")]
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.name.as_deref()
     }
 
     fn from_env_value(v: &OsStr) -> TimeZoneData {
@@ -544,8 +581,63 @@ pub fn local_offset(ts: Timestamp) -> Offset {
     local().offset_at(ts)
 }
 
+/// Whether `name` has the shape of an IANA zone name, so that joining it onto
+/// a zoneinfo directory cannot leave that directory.
+fn is_zone_name(name: &str) -> bool {
+    name.len() <= 255
+        && name.split('/').all(|seg| {
+            !seg.is_empty()
+                && !seg.starts_with('-')
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+        })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn zone_name_shape() {
+        for ok in [
+            "UTC",
+            "Europe/Berlin",
+            "America/Argentina/Buenos_Aires",
+            "America/Port-au-Prince",
+            "Etc/GMT+5",
+            "Etc/GMT-14",
+        ] {
+            assert!(super::is_zone_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "..",
+            ".",
+            "./UTC",
+            "/etc/passwd",
+            "../etc/passwd",
+            "America/../../etc/passwd",
+            "\\etc\\passwd",
+            "..\\..\\etc",
+            "C:foo",
+            "C:\\Windows",
+            "UTC\0",
+            "Europe//Berlin",
+            "Europe/",
+            "zone.tab",
+            "-rf",
+            "Europe/Berlin ",
+            "Éurope",
+        ] {
+            assert!(!super::is_zone_name(bad), "{bad:?}");
+            assert_eq!(
+                TimeZoneData::from_name(bad).unwrap_err().to_string(),
+                "invalid time zone data: not a zone name",
+                "{bad:?}"
+            );
+        }
+        assert!(!super::is_zone_name(&"A".repeat(256)));
+    }
+
     use super::*;
 
     fn at(z: &TimeZoneData, secs: i64) -> i32 {

@@ -9,12 +9,32 @@
 //! * [`Interval`] serializes as a map with `start` and `end` instants;
 //!   [`Timeline`] as an array of those in canonical order. Deserialization
 //!   rejects empty, unsorted, overlapping or touching timeline segments.
+//! * [`Weekday`] serializes as one of `"Mon"`, `"Tue"`, `"Wed"`, `"Thu"`,
+//!   `"Fri"`, `"Sat"` or `"Sun"`.
+//! * [`Schedule`] serializes as an externally tagged enum: `every` with a
+//!   `(secs, nanos)` span, `months` with a whole-month count, or `weekdays`
+//!   with an array of three-letter names. Deserialization rejects an `every`
+//!   step below [`Schedule::min_step`] (one second), a non-positive month
+//!   count, unknown or duplicate weekdays, and empty weekday sets.
+//! * [`ZoneSchedule`] serializes as `{schedule, zone}`, where `zone` is a plain
+//!   IANA name such as `"America/New_York"`, loaded again with
+//!   `TimeZoneData::from_name` (which rejects empty names, `..` and a leading
+//!   `/`). There is deliberately no way to name a file path or a POSIX rule in
+//!   the data. A zone that was not loaded by name (UTC, fixed, POSIX, raw
+//!   TZif) fails to serialize with a serde error.
 //! * [`ts_seconds`] and friends are `#[serde(with = "...")]` modules that store an
 //!   instant as an integer, like `chrono::serde::ts_seconds`.
 
-use crate::{Date, Interval, Span, Time, Timeline, Timestamp, Zoned};
+#[cfg(feature = "std")]
+use crate::schedule::ZoneSchedule;
+use crate::schedule::{Cadence, Schedule};
+#[cfg(feature = "std")]
+use crate::tz::TimeZoneData;
+use crate::{Date, Interval, Span, Time, Timeline, Timestamp, Weekday, Zoned};
 use ::alloc::format;
+use ::alloc::string::String;
 use ::alloc::vec::Vec;
+use ::serde::de::VariantAccess;
 use ::serde::ser::{SerializeSeq, SerializeStruct};
 use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use core::fmt;
@@ -183,6 +203,309 @@ impl<'de> Deserialize<'de> for Timeline {
             }
         }
         d.deserialize_seq(V)
+    }
+}
+
+/// Three-letter weekday names in `num_days_from_monday` order.
+const WEEKDAY_NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+fn weekday_name(weekday: Weekday) -> &'static str {
+    WEEKDAY_NAMES[weekday.num_days_from_monday() as usize]
+}
+
+fn weekday_from_name(name: &str) -> Option<Weekday> {
+    WEEKDAY_NAMES
+        .iter()
+        .position(|candidate| *candidate == name)
+        .map(|bit| Weekday::from_monday0(bit as i64))
+}
+
+impl Serialize for Weekday {
+    /// Serializes as a three-letter weekday name, such as `"Mon"`.
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(weekday_name(*self))
+    }
+}
+
+impl<'de> Deserialize<'de> for Weekday {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Weekday, D::Error> {
+        struct V;
+        impl de::Visitor<'_> for V {
+            type Value = Weekday;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a three-letter weekday name")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Weekday, E> {
+                weekday_from_name(v).ok_or_else(|| E::custom(format!("unknown weekday `{v}`")))
+            }
+        }
+        d.deserialize_str(V)
+    }
+}
+
+/// The fields of a serialized [`Schedule`]. Exactly one is present.
+const SCHEDULE_FIELDS: &[&str] = &["every", "months", "weekdays"];
+
+/// A weekday set that serializes as ordered three-letter names.
+struct WeekdayNames(u8);
+
+impl Serialize for WeekdayNames {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut out = s.serialize_seq(Some(self.0.count_ones() as usize))?;
+        for (bit, name) in WEEKDAY_NAMES.iter().enumerate() {
+            if self.0 & (1 << bit) != 0 {
+                out.serialize_element(name)?;
+            }
+        }
+        out.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for WeekdayNames {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<WeekdayNames, D::Error> {
+        struct V;
+        impl<'de> de::Visitor<'de> for V {
+            type Value = WeekdayNames;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a non-empty set of weekday names")
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<WeekdayNames, A::Error> {
+                let mut mask = 0u8;
+                while let Some(name) = seq.next_element::<String>()? {
+                    let weekday = weekday_from_name(&name)
+                        .ok_or_else(|| de::Error::custom(format!("unknown weekday `{name}`")))?;
+                    let bit = weekday.num_days_from_monday();
+                    if mask & (1 << bit) != 0 {
+                        return Err(de::Error::custom(format!("duplicate weekday `{name}`")));
+                    }
+                    mask |= 1 << bit;
+                }
+                if mask == 0 {
+                    return Err(de::Error::custom(
+                        "a schedule must select at least one weekday",
+                    ));
+                }
+                Ok(WeekdayNames(mask))
+            }
+        }
+        d.deserialize_seq(V)
+    }
+}
+
+impl Serialize for Schedule {
+    /// Serializes one externally tagged cadence: `every`, `months` or
+    /// `weekdays`.
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.cadence() {
+            Cadence::Every(step) => s.serialize_newtype_variant("Schedule", 0, "every", &step),
+            Cadence::Months(months) => {
+                s.serialize_newtype_variant("Schedule", 1, "months", &months)
+            }
+            Cadence::Weekdays(mask) => {
+                s.serialize_newtype_variant("Schedule", 2, "weekdays", &WeekdayNames(mask))
+            }
+        }
+    }
+}
+
+/// The variant names of a serialized [`Schedule`].
+enum ScheduleField {
+    Every,
+    Months,
+    Weekdays,
+}
+
+impl<'de> Deserialize<'de> for ScheduleField {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<ScheduleField, D::Error> {
+        struct V;
+        impl de::Visitor<'_> for V {
+            type Value = ScheduleField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a Schedule cadence variant")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<ScheduleField, E> {
+                match v {
+                    "every" => Ok(ScheduleField::Every),
+                    "months" => Ok(ScheduleField::Months),
+                    "weekdays" => Ok(ScheduleField::Weekdays),
+                    _ => Err(E::unknown_variant(v, SCHEDULE_FIELDS)),
+                }
+            }
+            fn visit_u32<E: de::Error>(self, v: u32) -> Result<ScheduleField, E> {
+                self.visit_u64(v as u64)
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<ScheduleField, E> {
+                match v {
+                    0 => Ok(ScheduleField::Every),
+                    1 => Ok(ScheduleField::Months),
+                    2 => Ok(ScheduleField::Weekdays),
+                    _ => Err(E::invalid_value(de::Unexpected::Unsigned(v), &self)),
+                }
+            }
+        }
+        d.deserialize_identifier(V)
+    }
+}
+
+impl<'de> Deserialize<'de> for Schedule {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Schedule, D::Error> {
+        struct V;
+        impl<'de> de::Visitor<'de> for V {
+            type Value = Schedule;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a Schedule with one of `every`, `months` or `weekdays`")
+            }
+
+            fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> Result<Schedule, A::Error> {
+                let (field, variant) = data.variant::<ScheduleField>()?;
+                match field {
+                    ScheduleField::Every => {
+                        let step = variant.newtype_variant::<Span>()?;
+                        Schedule::every(step).ok_or_else(|| {
+                            de::Error::custom("schedule step must be at least one second")
+                        })
+                    }
+                    ScheduleField::Months => {
+                        let months = variant.newtype_variant::<i64>()?;
+                        Schedule::every_months(months).ok_or_else(|| {
+                            de::Error::custom("schedule month count must be positive")
+                        })
+                    }
+                    ScheduleField::Weekdays => {
+                        let names = variant.newtype_variant::<WeekdayNames>()?;
+                        let days = (0..7u32)
+                            .filter(|bit| names.0 & (1u8 << bit) != 0)
+                            .map(|bit| Weekday::from_monday0(bit as i64));
+                        Schedule::on_weekdays(days).ok_or_else(|| {
+                            de::Error::custom("a schedule must select at least one weekday")
+                        })
+                    }
+                }
+            }
+        }
+        d.deserialize_enum("Schedule", SCHEDULE_FIELDS, V)
+    }
+}
+
+/// The fields of a serialized [`ZoneSchedule`].
+#[cfg(feature = "std")]
+const ZONE_SCHEDULE_FIELDS: &[&str] = &["schedule", "zone"];
+
+/// Loads the zone named in serialized data. Only IANA names are accepted, and
+/// `TimeZoneData::from_name` rejects empty names, `..` and absolute paths, so
+/// serialized data cannot make a program read an arbitrary file or parse
+/// attacker-chosen rules.
+#[cfg(feature = "std")]
+fn zone_from_name<E: de::Error>(name: &str) -> Result<TimeZoneData, E> {
+    TimeZoneData::from_name(name).map_err(E::custom)
+}
+
+#[cfg(feature = "std")]
+impl Serialize for ZoneSchedule {
+    /// Serializes the plain schedule and the zone's IANA name. A zone that was
+    /// not loaded by name (UTC, fixed, POSIX or raw TZif) has no name and
+    /// fails with a serde error.
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let name = self
+            .zone()
+            .name()
+            .ok_or_else(|| ser::Error::custom("time zone has no IANA name to serialize"))?;
+        let mut out = s.serialize_struct("ZoneSchedule", ZONE_SCHEDULE_FIELDS.len())?;
+        out.serialize_field("schedule", &self.schedule())?;
+        out.serialize_field("zone", name)?;
+        out.end()
+    }
+}
+
+/// The field names of a serialized [`ZoneSchedule`].
+#[cfg(feature = "std")]
+#[derive(Clone, Copy)]
+enum ZoneScheduleField {
+    Schedule,
+    Zone,
+}
+
+#[cfg(feature = "std")]
+impl<'de> Deserialize<'de> for ZoneScheduleField {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<ZoneScheduleField, D::Error> {
+        struct V;
+        impl de::Visitor<'_> for V {
+            type Value = ZoneScheduleField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a ZoneSchedule field")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<ZoneScheduleField, E> {
+                match v {
+                    "schedule" => Ok(ZoneScheduleField::Schedule),
+                    "zone" => Ok(ZoneScheduleField::Zone),
+                    _ => Err(E::unknown_field(v, ZONE_SCHEDULE_FIELDS)),
+                }
+            }
+        }
+        d.deserialize_identifier(V)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<'de> Deserialize<'de> for ZoneSchedule {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<ZoneSchedule, D::Error> {
+        struct V;
+        impl<'de> de::Visitor<'de> for V {
+            type Value = ZoneSchedule;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a ZoneSchedule with a schedule and an IANA zone name")
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<ZoneSchedule, A::Error> {
+                let schedule = seq
+                    .next_element::<Schedule>()?
+                    .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+                let name = seq
+                    .next_element::<String>()?
+                    .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+                let zone = zone_from_name(&name)?;
+                Ok(schedule.in_zone(zone))
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<ZoneSchedule, A::Error> {
+                let mut schedule = None;
+                let mut name = None;
+                while let Some(field) = map.next_key::<ZoneScheduleField>()? {
+                    match field {
+                        ZoneScheduleField::Schedule => {
+                            if schedule.replace(map.next_value::<Schedule>()?).is_some() {
+                                return Err(de::Error::duplicate_field("schedule"));
+                            }
+                        }
+                        ZoneScheduleField::Zone => {
+                            if name.replace(map.next_value::<String>()?).is_some() {
+                                return Err(de::Error::duplicate_field("zone"));
+                            }
+                        }
+                    }
+                }
+                let schedule = schedule.ok_or_else(|| de::Error::missing_field("schedule"))?;
+                let name = name.ok_or_else(|| de::Error::missing_field("zone"))?;
+                let zone = zone_from_name(&name)?;
+                Ok(schedule.in_zone(zone))
+            }
+        }
+        d.deserialize_struct("ZoneSchedule", ZONE_SCHEDULE_FIELDS, V)
     }
 }
 

@@ -31,10 +31,17 @@ insertion/removal that merges or splits segments, coverage queries, covered
 length, interior gaps, union/intersection/difference, symmetric difference,
 subset/superset tests, a bounded complement and a bounding interval; set
 operations are linear merges of the sorted segments
+- `Schedule`: recurrences (every fixed step of at least one second, every N
+  months, on a set of weekdays) with strictly increasing occurrences and a
+  capped `timeline`; `ZoneSchedule` runs one in a time zone and resolves
+  daylight-saving gaps and folds
+- `kaal::clock` (`std`): `Clock`, `SystemClock`, `MockClock`, `Stopwatch` and
+  `Timer`, so time-dependent code tests without sleeping
 - local offsets from `TZ` or `/etc/localtime` (TZif v1 to v4 and POSIX rules); no bundled tz database
 - optional `serde` feature, wire-compatible with chrono, including `ts_seconds`
   and `ts_milliseconds`; `Interval` serializes as `{start, end}` and `Timeline`
-  as a canonical array of these
+  as a canonical array of these; `Weekday` and `Schedule` have readable forms,
+  and `ZoneSchedule` stores its zone by IANA name only
 - optional `rand` feature (rand 0.9): a `StandardUniform` distribution for
   `Timestamp`, `Date` and `NaiveDateTime` (`rng.random()`), plus bounded
   `rng.random_range(low..=high)` for all three
@@ -43,8 +50,8 @@ operations are linear merges of the sorted segments
   `use` line
 
 Builds as `no_std` with `alloc`: the default `std` feature adds local time from
-`TZ`/`/etc/localtime`, `now`, the `SystemTime`/`Duration` conversions and
-`compat::Local`, and turning it off removes every clock, environment and file
+`TZ`/`/etc/localtime`, `now`, the `SystemTime`/`Duration` conversions,
+`compat::Local`, the `clock` module and `ZoneSchedule`, and turning it off removes every clock, environment and file
 access. No `unsafe`. MSRV 1.85. Dual-licensed MIT OR Apache-2.0.
 
 Coming from chrono? [MIGRATING.md](MIGRATING.md) maps the types, calls and
