@@ -490,8 +490,13 @@ impl TimeZoneData {
 
     /// Loads a zone by name (`Europe/Berlin`) from the system zoneinfo
     /// directories, `$TZDIR` first.
+    ///
+    /// The name must look like an IANA name: `/`-separated segments of ASCII
+    /// letters, digits, `_`, `+` and `-`, none empty and none starting with
+    /// `-`. Anything else (`..`, an absolute path, a backslash, a drive
+    /// letter, a NUL) is rejected before any file is opened.
     pub fn from_name(name: &str) -> Result<TimeZoneData, TzError> {
-        if name.is_empty() || name.contains("..") || name.starts_with('/') {
+        if !is_zone_name(name) {
             return Err(TzError::new("not a zone name"));
         }
         let mut dirs: Vec<OsString> = Vec::new();
@@ -576,8 +581,63 @@ pub fn local_offset(ts: Timestamp) -> Offset {
     local().offset_at(ts)
 }
 
+/// Whether `name` has the shape of an IANA zone name, so that joining it onto
+/// a zoneinfo directory cannot leave that directory.
+fn is_zone_name(name: &str) -> bool {
+    name.len() <= 255
+        && name.split('/').all(|seg| {
+            !seg.is_empty()
+                && !seg.starts_with('-')
+                && seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-'))
+        })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn zone_name_shape() {
+        for ok in [
+            "UTC",
+            "Europe/Berlin",
+            "America/Argentina/Buenos_Aires",
+            "America/Port-au-Prince",
+            "Etc/GMT+5",
+            "Etc/GMT-14",
+        ] {
+            assert!(super::is_zone_name(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "..",
+            ".",
+            "./UTC",
+            "/etc/passwd",
+            "../etc/passwd",
+            "America/../../etc/passwd",
+            "\\etc\\passwd",
+            "..\\..\\etc",
+            "C:foo",
+            "C:\\Windows",
+            "UTC\0",
+            "Europe//Berlin",
+            "Europe/",
+            "zone.tab",
+            "-rf",
+            "Europe/Berlin ",
+            "Éurope",
+        ] {
+            assert!(!super::is_zone_name(bad), "{bad:?}");
+            assert_eq!(
+                TimeZoneData::from_name(bad).unwrap_err().to_string(),
+                "invalid time zone data: not a zone name",
+                "{bad:?}"
+            );
+        }
+        assert!(!super::is_zone_name(&"A".repeat(256)));
+    }
+
     use super::*;
 
     fn at(z: &TimeZoneData, secs: i64) -> i32 {

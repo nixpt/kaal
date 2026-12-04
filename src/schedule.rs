@@ -16,15 +16,15 @@
 //! step is refused at construction (and by the serde implementation), because
 //! it can only ever be a runaway: a one-nanosecond cadence has a billion
 //! occurrences per second. [`Schedule::timeline`] and
-//! [`ZoneSchedule::timeline`] build a set in memory, so they also refuse a
+//! `ZoneSchedule::timeline` build a set in memory, so they also refuse a
 //! window holding more than [`MAX_TIMELINE_OCCURRENCES`] occurrences and return
 //! `None` instead of looping for a very long time. The lazy iterators
-//! ([`Occurrences`], [`ZoneOccurrences`]) have no such cap; they do work only as
+//! ([`Occurrences`], `ZoneOccurrences`) have no such cap; they do work only as
 //! the caller pulls items.
 //!
 //! # Daylight-saving policy
 //!
-//! A [`ZoneSchedule`] keeps the anchor's local wall-clock time and resolves it
+//! A `ZoneSchedule` keeps the anchor's local wall-clock time and resolves it
 //! to an instant with one fixed rule, the same one RFC 5545 (iCalendar) uses
 //! for recurrences:
 //!
@@ -113,7 +113,7 @@ pub(crate) enum Cadence {
 /// Bits for Monday to Friday.
 const WEEKDAYS_MON_TO_FRI: u8 = 0b0001_1111;
 
-/// The most occurrences [`Schedule::timeline`] and [`ZoneSchedule::timeline`]
+/// The most occurrences [`Schedule::timeline`] and `ZoneSchedule::timeline`
 /// will materialise; a window with more gives `None`.
 pub const MAX_TIMELINE_OCCURRENCES: usize = 100_000;
 
