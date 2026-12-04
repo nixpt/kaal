@@ -7,6 +7,13 @@ file.
 
 ## [Unreleased]
 
+### Changed
+
+- `TimeZoneData::from_name` caches successful loads (at most 32 zones),
+  about four times faster on repeated names. A cached zone is reloaded when
+  `$TZDIR` changes, when its source file changes or disappears, or when a
+  directory searched earlier gains the name. `tz::local()` is unchanged.
+
 ## [0.5.0] - 2026-12-03
 
 ### Added

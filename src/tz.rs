@@ -6,7 +6,9 @@ use crate::civil;
 use crate::{Offset, Timestamp};
 use core::fmt;
 use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 /// A TZif or POSIX `TZ` string could not be understood.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -495,34 +497,17 @@ impl TimeZoneData {
     /// letters, digits, `_`, `+` and `-`, none empty and none starting with
     /// `-`. Anything else (`..`, an absolute path, a backslash, a drive
     /// letter, a NUL) is rejected before any file is opened.
+    ///
+    /// Successful loads are cached (at most 32 zones). A cached zone is
+    /// dropped and reloaded when `$TZDIR` differs, when the file it came from
+    /// changed or vanished, or when a directory searched before that file
+    /// gained the name.
     pub fn from_name(name: &str) -> Result<TimeZoneData, TzError> {
         if !is_zone_name(name) {
             return Err(TzError::new("not a zone name"));
         }
-        let mut dirs: Vec<OsString> = Vec::new();
-        if let Some(d) = std::env::var_os("TZDIR") {
-            dirs.push(d);
-        }
-        for d in [
-            "/usr/share/zoneinfo",
-            "/usr/lib/zoneinfo",
-            "/usr/share/lib/zoneinfo",
-            "/etc/zoneinfo",
-        ] {
-            dirs.push(d.into());
-        }
-        for dir in dirs {
-            if let Ok(bytes) = std::fs::read(std::path::Path::new(&dir).join(name)) {
-                #[cfg_attr(not(feature = "serde"), allow(unused_mut))]
-                let mut zone = TimeZoneData::from_tzif(&bytes)?;
-                #[cfg(feature = "serde")]
-                {
-                    zone.name = Some(String::from(name));
-                }
-                return Ok(zone);
-            }
-        }
-        Err(TzError::new("zone not found"))
+        let tzdir = std::env::var_os("TZDIR");
+        load_named(name, tzdir.as_deref(), &SYSTEM_ZONE_DIRS)
     }
 
     /// The IANA name this zone was loaded under with `from_name`, if any.
@@ -551,12 +536,144 @@ impl TimeZoneData {
     }
 }
 
+/// The system zoneinfo directories, searched after `$TZDIR`, in order.
+const SYSTEM_ZONE_DIRS: [&str; 4] = [
+    "/usr/share/zoneinfo",
+    "/usr/lib/zoneinfo",
+    "/usr/share/lib/zoneinfo",
+    "/etc/zoneinfo",
+];
+
+/// Identity of a file as far as `stat` can tell: length, modification time
+/// and, on unix, device, inode and change time. An atomic replace changes the
+/// inode, an in-place write changes the change time, so only a same-size
+/// rewrite that restores every timestamp can go unnoticed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    id: (u64, u64, i64, i64),
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let md = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        len: md.len(),
+        modified: md.modified().ok(),
+        #[cfg(unix)]
+        id: {
+            use std::os::unix::fs::MetadataExt;
+            (md.dev(), md.ino(), md.ctime(), md.ctime_nsec())
+        },
+    })
+}
+
+/// Whether reading `path` as a zone file could succeed (it is a file).
+fn is_file(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file())
+}
+
+/// One cached named zone and what it was resolved from.
+struct NamedEntry {
+    tzdir: Option<OsString>,
+    name: String,
+    /// The file the zone was read from.
+    path: PathBuf,
+    stamp: FileStamp,
+    /// The same name in every directory searched before `path`'s directory;
+    /// none of them was a readable file at load time.
+    earlier: Vec<PathBuf>,
+    zone: TimeZoneData,
+}
+
+impl NamedEntry {
+    /// The invalidation rule: the entry is only valid if the file it came
+    /// from is unchanged and no higher-priority directory has gained the name.
+    fn is_current(&self) -> bool {
+        file_stamp(&self.path) == Some(self.stamp) && !self.earlier.iter().any(|p| is_file(p))
+    }
+}
+
+/// Successful named-zone loads, oldest first, keyed by `($TZDIR, name)`.
+///
+/// Only names that passed `is_zone_name` and parsed as TZif are stored, so
+/// rejected and unknown names cost no memory, and the cache holds at most
+/// `NAMED_CACHE_LIMIT` entries (the oldest is evicted). A poisoned lock is
+/// recovered: the list is only ever pushed to or removed from, so it cannot be
+/// left half-updated.
+///
+/// Invalidation: a different `$TZDIR` is a different key. A hit re-stats the
+/// source file and the same name in each directory searched before it (none
+/// when the source is in the first directory); any difference reloads.
+static NAMED: Mutex<Vec<Arc<NamedEntry>>> = Mutex::new(Vec::new());
+const NAMED_CACHE_LIMIT: usize = 32;
+
+fn named_cache() -> std::sync::MutexGuard<'static, Vec<Arc<NamedEntry>>> {
+    NAMED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn load_named(
+    name: &str,
+    tzdir: Option<&OsStr>,
+    system_dirs: &[&str],
+) -> Result<TimeZoneData, TzError> {
+    let hit = named_cache()
+        .iter()
+        .find(|e| e.tzdir.as_deref() == tzdir && e.name == name)
+        .map(Arc::clone);
+    if let Some(entry) = hit {
+        if entry.is_current() {
+            return Ok(entry.zone.clone());
+        }
+    }
+    let paths: Vec<PathBuf> = tzdir
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(system_dirs.iter().map(PathBuf::from))
+        .map(|d| d.join(name))
+        .collect();
+    for (i, path) in paths.iter().enumerate() {
+        // Stat before reading: a write in between leaves an older stamp, so
+        // the next hit reloads instead of trusting stale bytes.
+        let stamp = file_stamp(path);
+        if let Ok(bytes) = std::fs::read(path) {
+            #[cfg_attr(not(feature = "serde"), allow(unused_mut))]
+            let mut zone = TimeZoneData::from_tzif(&bytes)?;
+            #[cfg(feature = "serde")]
+            {
+                zone.name = Some(String::from(name));
+            }
+            if let Some(stamp) = stamp {
+                let entry = Arc::new(NamedEntry {
+                    tzdir: tzdir.map(OsStr::to_os_string),
+                    name: name.to_string(),
+                    path: path.clone(),
+                    stamp,
+                    earlier: paths[..i].to_vec(),
+                    zone: zone.clone(),
+                });
+                let mut cache = named_cache();
+                cache.retain(|e| !(e.tzdir.as_deref() == tzdir && e.name == name));
+                if cache.len() >= NAMED_CACHE_LIMIT {
+                    cache.remove(0);
+                }
+                cache.push(entry);
+            }
+            return Ok(zone);
+        }
+    }
+    Err(TzError::new("zone not found"))
+}
+
 type Cache = Mutex<Option<(Option<OsString>, Arc<TimeZoneData>)>>;
 static LOCAL: Cache = Mutex::new(None);
 
 /// The process's local zone: `TZ` when set (empty means UTC; a path, a zone
 /// name or a POSIX rule), else `/etc/localtime`, else UTC. Cached, and re-read
-/// whenever `TZ` changes.
+/// whenever `TZ` changes. A hit touches no file; an edit to `/etc/localtime`
+/// is not noticed (revalidating it with a clock read or a `stat` per call
+/// costs more than the lookup itself).
 pub fn local() -> Arc<TimeZoneData> {
     let key = std::env::var_os("TZ");
     let mut guard = LOCAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -677,6 +794,153 @@ mod tests {
     fn tzif_rejects_garbage() {
         assert!(TimeZoneData::from_tzif(b"nope").is_err());
         assert!(TimeZoneData::from_tzif(b"TZif2").is_err());
+    }
+
+    fn fixed_tzif(offset: i32) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"TZif\0");
+        data.extend_from_slice(&[0u8; 15]);
+        for count in [0u32, 0, 0, 0, 1, 0] {
+            data.extend_from_slice(&count.to_be_bytes());
+        }
+        data.extend_from_slice(&offset.to_be_bytes());
+        data.extend_from_slice(&[0, 0]);
+        data
+    }
+
+    /// A fresh empty directory under the temp dir.
+    fn scratch(label: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "kaal-tz-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn load(name: &str, tzdir: Option<&Path>, system: &[&Path]) -> Result<TimeZoneData, TzError> {
+        let system: Vec<&str> = system.iter().map(|p| p.to_str().unwrap()).collect();
+        load_named(name, tzdir.map(Path::as_os_str), &system)
+    }
+
+    fn cached(name: &str) -> bool {
+        named_cache().iter().any(|e| e.name == name)
+    }
+
+    // None of these tests touches the process environment: `$TZDIR` is passed
+    // in explicitly and every test uses its own directories and names, so they
+    // can run in parallel with each other and with the rest of the suite.
+
+    #[test]
+    fn named_cache_hits_and_follows_the_source_file() {
+        let dir = scratch("source");
+        let name = "KaalSourceZone";
+        std::fs::write(dir.join(name), fixed_tzif(0)).unwrap();
+        let zone = load(name, Some(&dir), &[]).unwrap();
+        assert_eq!(at(&zone, 0), 0);
+        assert!(cached(name));
+        #[cfg(feature = "serde")]
+        assert_eq!(load(name, Some(&dir), &[]).unwrap().name(), Some(name));
+
+        // Rewritten in place with a different length.
+        let mut longer = fixed_tzif(3600);
+        longer.push(0);
+        std::fs::write(dir.join(name), longer).unwrap();
+        assert_eq!(at(&load(name, Some(&dir), &[]).unwrap(), 0), 3600);
+
+        // Atomically replaced by a file of the same length (new inode).
+        std::fs::write(dir.join("tmp"), fixed_tzif(7200)).unwrap();
+        std::fs::rename(dir.join("tmp"), dir.join(name)).unwrap();
+        let replaced = std::fs::read(dir.join(name)).unwrap();
+        assert_eq!(replaced.len(), fixed_tzif(0).len());
+        assert_eq!(at(&load(name, Some(&dir), &[]).unwrap(), 0), 7200);
+
+        // Vanished.
+        std::fs::remove_file(dir.join(name)).unwrap();
+        assert!(load(name, Some(&dir), &[]).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn named_cache_tzdir_change_and_priority() {
+        let first = scratch("first");
+        let second = scratch("second");
+        let sys_low = scratch("sys-low");
+        let sys_high = scratch("sys-high");
+        let name = "KaalPriorityZone";
+
+        // The same name under two `$TZDIR` values is two entries.
+        std::fs::write(first.join(name), fixed_tzif(0)).unwrap();
+        std::fs::write(second.join(name), fixed_tzif(7200)).unwrap();
+        assert_eq!(at(&load(name, Some(&first), &[]).unwrap(), 0), 0);
+        assert_eq!(at(&load(name, Some(&second), &[]).unwrap(), 0), 7200);
+        assert_eq!(at(&load(name, Some(&first), &[]).unwrap(), 0), 0);
+
+        // Resolved from the second system dir; the first one gains the file.
+        let sys = [sys_high.as_path(), sys_low.as_path()];
+        std::fs::write(sys_low.join(name), fixed_tzif(1800)).unwrap();
+        assert_eq!(at(&load(name, None, &sys).unwrap(), 0), 1800);
+        assert_eq!(at(&load(name, None, &sys).unwrap(), 0), 1800);
+        std::fs::write(sys_high.join(name), fixed_tzif(3600)).unwrap();
+        assert_eq!(at(&load(name, None, &sys).unwrap(), 0), 3600);
+
+        // Resolved from a system dir; `$TZDIR` is set later and gains the file.
+        let other = "KaalTzdirGainsZone";
+        std::fs::write(sys_low.join(other), fixed_tzif(900)).unwrap();
+        let sys = [sys_low.as_path()];
+        assert_eq!(at(&load(other, Some(&first), &sys).unwrap(), 0), 900);
+        std::fs::write(first.join(other), fixed_tzif(2700)).unwrap();
+        assert_eq!(at(&load(other, Some(&first), &sys).unwrap(), 0), 2700);
+
+        // A directory with the name (not a file) does not shadow the source.
+        let third = "KaalDirShadowZone";
+        std::fs::write(sys_low.join(third), fixed_tzif(600)).unwrap();
+        std::fs::create_dir(sys_high.join(third)).unwrap();
+        let sys = [sys_high.as_path(), sys_low.as_path()];
+        assert_eq!(at(&load(third, None, &sys).unwrap(), 0), 600);
+        assert_eq!(at(&load(third, None, &sys).unwrap(), 0), 600);
+
+        for d in [first, second, sys_low, sys_high] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn named_cache_is_bounded_and_skips_failures() {
+        let dir = scratch("bound");
+        for i in 0..(NAMED_CACHE_LIMIT * 3) {
+            let name = format!("KaalBound{i}");
+            std::fs::write(dir.join(&name), fixed_tzif(0)).unwrap();
+            load(&name, Some(&dir), &[]).unwrap();
+            assert!(named_cache().len() <= NAMED_CACHE_LIMIT);
+        }
+        // Unknown, malformed and unparsable names are never stored.
+        std::fs::write(dir.join("KaalGarbage"), b"not tzif").unwrap();
+        for name in ["KaalMissing", "KaalGarbage", "../x", "/etc/passwd", ""] {
+            assert!(load(name, Some(&dir), &[]).is_err());
+            assert!(!cached(name), "{name:?}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn named_cache_survives_a_poisoned_lock() {
+        let dir = scratch("poison");
+        let name = "KaalPoisonZone";
+        std::fs::write(dir.join(name), fixed_tzif(0)).unwrap();
+        let _ = std::thread::spawn(|| {
+            let _guard = NAMED.lock().unwrap();
+            panic!("poison the named zone cache");
+        })
+        .join();
+        assert!(NAMED.is_poisoned());
+        assert_eq!(at(&load(name, Some(&dir), &[]).unwrap(), 0), 0);
+        assert_eq!(at(&load(name, Some(&dir), &[]).unwrap(), 0), 0);
+        assert!(cached(name));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
