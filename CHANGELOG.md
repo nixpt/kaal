@@ -61,6 +61,27 @@ file.
   `wrapping_add`, `signed_duration_since`). A leap second (`:60`) is an
   out-of-range error, since a `Time` holds no leap seconds.
 
+- `Schedule`: recurrences that every fixed `Span` (at least one second), every
+  N months, or on a set of weekdays, with strictly increasing `Occurrences`
+  (`starting_at`, `until`) and `timeline`, which collects slots into a
+  `Timeline` and returns `None` past `MAX_TIMELINE_OCCURRENCES` (100,000)
+  rather than running without end.
+- `ZoneSchedule` (`std`): a `Schedule` run in a `tz::TimeZoneData`, so wall-clock
+  times keep their local time across daylight-saving changes. A repeated local
+  time takes the earlier instant and a skipped one moves forward by the gap
+  (RFC 5545 style, unlike the `None`/ambiguous results of `compat`). A local day
+  that a zone skips entirely does not produce a duplicate occurrence.
+- `clock` module (`std`): a `Clock` trait with `SystemClock` and a settable
+  `MockClock`, `Stopwatch` and `Timer` over any clock, a monotonic `Instant`, and
+  `sleep`/`sleep_until`. A clock that moves backwards is clamped, so `elapsed`
+  is never negative and `remaining` never exceeds the duration; mock clock
+  extremes saturate instead of panicking.
+- serde for `Weekday` (`"Mon"`..`"Sun"`), `Schedule` (`{"every": [secs, nanos]}`,
+  `{"months": n}`, `{"weekdays": [...]}`, rejecting steps under one second) and
+  `ZoneSchedule` (`{schedule, zone}`). A zone is written and read only as an
+  IANA name through `TimeZoneData::from_name`; paths and POSIX rules are not
+  accepted in data, and a zone with no name fails to serialize.
+
 ### Changed
 
 - A `Zoned` can no longer hold a local date outside the supported years.
